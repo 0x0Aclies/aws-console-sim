@@ -1,0 +1,159 @@
+{
+  "id": "23-billing-budget-iam-challenge",
+  "kind": "challenge",
+  "title": "Delegate Read-Only Budget & Cost Explorer Access to Dev Lead",
+  "difficulty": "Intermediate",
+  "category": "Cost Management & IAM",
+  "estimatedMinutes": 15,
+  "services": ["Billing", "Budgets", "IAM"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Two monthly budgets are configured in this account: `dev-sandbox-budget` and `finance-payroll-budget`. Engineering lead `dev-lead` currently has zero billing permissions and cannot monitor sandbox spend. Grant `dev-lead` least-privilege read access to `budgets:ViewBudget` on `dev-sandbox-budget` ONLY and `ce:GetCostAndUsage`, while keeping `finance-payroll-budget` and `budgets:ModifyBudget` strictly DENIED and leaving `finance-payroll-budget` untouched.",
+  "seed": {
+    "users": [
+      {
+        "UserName": "dev-lead"
+      }
+    ],
+    "budgets": [
+      {
+        "Budget": {
+          "BudgetName": "dev-sandbox-budget",
+          "BudgetLimit": {
+            "Amount": "250",
+            "Unit": "USD"
+          },
+          "TimeUnit": "MONTHLY",
+          "BudgetType": "COST"
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 80.0,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": "dev-alerts@example.com"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Budget": {
+          "BudgetName": "finance-payroll-budget",
+          "BudgetLimit": {
+            "Amount": "50000",
+            "Unit": "USD"
+          },
+          "TimeUnit": "MONTHLY",
+          "BudgetType": "COST"
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 90.0,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": "finance@example.com"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-dev-budget-and-ce",
+      "title": "Allow budgets:ViewBudget on dev-sandbox-budget and ce:GetCostAndUsage",
+      "description": "Grant dev-lead budgets:ViewBudget on arn:aws:budgets::123456789012:budget/dev-sandbox-budget and ce:GetCostAndUsage on '*'.",
+      "hints": [
+        "Open IAM -> Users -> dev-lead -> Add inline policy.",
+        "Add a statement allowing Action 'budgets:ViewBudget' on Resource 'arn:aws:budgets::123456789012:budget/dev-sandbox-budget'.",
+        "Add a second statement allowing Action 'ce:GetCostAndUsage' on Resource '*'. Do NOT use 'budgets:*' or '*' for the budget ARN."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "region": "us-east-1",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-lead",
+          "action": "budgets:ViewBudget",
+          "resourceArn": "arn:aws:budgets::123456789012:budget/dev-sandbox-budget",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "region": "us-east-1",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-lead",
+          "action": "ce:GetCostAndUsage",
+          "resourceArn": "*",
+          "expect": "ALLOWED"
+        }
+      ]
+    },
+    {
+      "id": "deny-finance-and-modify",
+      "title": "Keep finance-payroll-budget and budgets:ModifyBudget denied",
+      "description": "Ensure dev-lead CANNOT view finance-payroll-budget or modify dev-sandbox-budget.",
+      "hints": [
+        "Verify your policy does NOT grant budgets:ViewBudget on '*' or finance-payroll-budget.",
+        "Verify your policy does NOT grant budgets:ModifyBudget on dev-sandbox-budget.",
+        "Test both actions in the IAM Policy Simulator (region us-east-1) as dev-lead and confirm both evaluate to IMPLICIT_DENY or EXPLICIT_DENY."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "region": "us-east-1",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-lead",
+          "action": "budgets:ViewBudget",
+          "resourceArn": "arn:aws:budgets::123456789012:budget/finance-payroll-budget",
+          "expectIn": ["IMPLICIT_DENY", "EXPLICIT_DENY"]
+        },
+        {
+          "type": "iam_access",
+          "region": "us-east-1",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-lead",
+          "action": "budgets:ModifyBudget",
+          "resourceArn": "arn:aws:budgets::123456789012:budget/dev-sandbox-budget",
+          "expectIn": ["IMPLICIT_DENY", "EXPLICIT_DENY"]
+        }
+      ]
+    },
+    {
+      "id": "preserve-finance-budget",
+      "title": "Keep finance-payroll-budget intact",
+      "description": "Do NOT delete or modify the existing finance-payroll-budget.",
+      "hints": [
+        "Only adjust IAM permissions for dev-lead; do not edit budgets in Billing -> Budgets.",
+        "Confirm finance-payroll-budget still exists as a MONTHLY COST budget of 50000 USD.",
+        "Check with: aws budgets describe-budget --account-id 123456789012 --budget-name finance-payroll-budget"
+      ],
+      "check": {
+        "type": "budget_exists_with_alerts",
+        "budgetName": "finance-payroll-budget",
+        "budgetType": "COST",
+        "timeUnit": "MONTHLY",
+        "limitAmount": 50000,
+        "limitUnit": "USD",
+        "minNotifications": 1
+      }
+    }
+  ],
+  "solutionNotes": "AWS Budgets supports resource-level permissions using budget ARNs (arn:aws:budgets::ACCOUNT_ID:budget/NAME). Scoping budgets:ViewBudget to dev-sandbox-budget while granting read-only ce:GetCostAndUsage gives engineering leads cost visibility without exposing payroll budgets or write access.",
+  "solutionSteps": [
+    "Open IAM -> Users -> dev-lead -> Add inline policy named 'DevSandboxCostReadOnly'.",
+    "Add Allow for budgets:ViewBudget on arn:aws:budgets::123456789012:budget/dev-sandbox-budget.",
+    "Add Allow for ce:GetCostAndUsage on '*'.",
+    "Leave finance-payroll-budget untouched and click Check Progress."
+  ]
+}

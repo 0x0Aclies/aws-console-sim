@@ -1,0 +1,153 @@
+{
+  "id": "03-debug-explicit-deny",
+  "kind": "challenge",
+  "title": "Debug an Explicit Deny",
+  "difficulty": "Intermediate",
+  "category": "IAM Troubleshooting",
+  "estimatedMinutes": 15,
+  "services": [
+    "IAM",
+    "S3"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Engineer `dev-jordan` has `AmazonS3FullAccess` attached, yet STILL gets `AccessDenied` trying to run `s3:ListBucket` and `s3:GetObject` on `eng-artifacts-123456789012`! Diagnose ALL layers blocking Jordan using the IAM Policy Simulator: (1) an explicit Deny in the bucket policy, (2) a restrictive permissions boundary, and (3) a classic `bucket` vs `bucket/*` resource ARN mismatch. Fix them so Jordan can list and read artifacts, while keeping `s3:DeleteObject` explicitly denied.",
+  "seed": {
+    "policies": [
+      {
+        "PolicyName": "JordanDevBoundary",
+        "Description": "Permissions boundary accidentally blocking s3:GetObject",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AllowListOnly",
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:ListAllMyBuckets",
+                "ec2:Describe*"
+              ],
+              "Resource": "arn:aws:s3:::eng-artifacts-123456789012/*"
+            }
+          ]
+        }
+      }
+    ],
+    "users": [
+      {
+        "UserName": "dev-jordan",
+        "PermissionsBoundary": "JordanDevBoundary",
+        "AttachedPolicies": [
+          "AmazonS3FullAccess"
+        ],
+        "InlinePolicies": {
+          "ListArtifactsTypo": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "ListBucketWrongArn",
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": "arn:aws:s3:::eng-artifacts-123456789012/*"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "buckets": [
+      {
+        "Name": "eng-artifacts-123456789012",
+        "Region": "us-east-1",
+        "PublicAccessBlock": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "Policy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyJordanReadAndDelete",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "arn:aws:iam::123456789012:user/dev-jordan"
+              },
+              "Action": [
+                "s3:GetObject",
+                "s3:DeleteObject"
+              ],
+              "Resource": "arn:aws:s3:::eng-artifacts-123456789012/*"
+            }
+          ]
+        },
+        "Objects": [
+          {
+            "Key": "releases/app-v1.0.tar.gz",
+            "Content": "simulated binary artifact\n",
+            "ContentType": "application/octet-stream"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-jordan-list",
+      "title": "Ensure dev-jordan can list eng-artifacts-123456789012",
+      "description": "Verify s3:ListBucket on arn:aws:s3:::eng-artifacts-123456789012 evaluates to ALLOWED.",
+      "hints": [
+        "Notice the inline policy ListArtifactsTypo grants s3:ListBucket on arn:aws:s3:::eng-artifacts-123456789012/* (with /*), which doesn't match the bucket ARN itself.",
+        "Ensure Jordan's permissions boundary allows s3:ListBucket on the bucket ARN too."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/dev-jordan",
+        "action": "s3:ListBucket",
+        "resourceArn": "arn:aws:s3:::eng-artifacts-123456789012",
+        "expect": "ALLOWED"
+      }
+    },
+    {
+      "id": "allow-jordan-get",
+      "title": "Unblock s3:GetObject for dev-jordan",
+      "description": "Update BOTH the permissions boundary (JordanDevBoundary) to allow s3:GetObject AND the bucket policy on eng-artifacts-123456789012 to remove s3:GetObject from the Deny statement.",
+      "hints": [
+        "Run IAM Policy Simulator as dev-jordan for s3:GetObject on arn:aws:s3:::eng-artifacts-123456789012/releases/app-v1.0.tar.gz.",
+        "First you'll see EXPLICIT_DENY from BucketPolicy:eng-artifacts-123456789012 (Sid: DenyJordanReadAndDelete). Remove s3:GetObject from that Deny.",
+        "Next you'll see IMPLICIT_DENY because permissions boundary JordanDevBoundary does not allow s3:GetObject. Add s3:GetObject to JordanDevBoundary."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/dev-jordan",
+        "action": "s3:GetObject",
+        "resourceArn": "arn:aws:s3:::eng-artifacts-123456789012/releases/app-v1.0.tar.gz",
+        "expect": "ALLOWED"
+      }
+    },
+    {
+      "id": "keep-deny-delete",
+      "title": "Keep s3:DeleteObject explicitly denied",
+      "description": "Do NOT remove the entire bucket policy Deny statement \u2014 s3:DeleteObject must remain EXPLICIT_DENY for dev-jordan.",
+      "hints": [
+        "Verify with IAM Policy Simulator that s3:DeleteObject on arn:aws:s3:::eng-artifacts-123456789012/releases/app-v1.0.tar.gz evaluates to EXPLICIT_DENY (not IMPLICIT_DENY).",
+        "Keep Sid: DenyJordanReadAndDelete in the bucket policy with Action: \"s3:DeleteObject\"."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/dev-jordan",
+        "action": "s3:DeleteObject",
+        "resourceArn": "arn:aws:s3:::eng-artifacts-123456789012/releases/app-v1.0.tar.gz",
+        "expect": "EXPLICIT_DENY"
+      }
+    }
+  ],
+  "solutionNotes": "This lab demonstrates AWS's layered policy evaluation: even with AmazonS3FullAccess attached, an explicit Deny in a resource-based bucket policy overrides everything, AND a permissions boundary caps the maximum permissions an identity policy can grant. Updating the bucket policy Deny to only s3:DeleteObject and adding s3:GetObject to JordanDevBoundary restores read access while keeping deletion blocked.",
+  "solutionSteps": [
+    "Edit bucket policy on eng-artifacts-123456789012 so DenyJordanReadAndDelete only denies s3:DeleteObject.",
+    "Edit customer-managed policy JordanDevBoundary to add s3:GetObject (keep s3:ListBucket) and update Resource to include the bare bucket ARN arn:aws:s3:::eng-artifacts-123456789012 in addition to arn:aws:s3:::eng-artifacts-123456789012/*.",
+    "Optionally fix ListArtifactsTypo ARN from /* to the bare bucket ARN."
+  ]
+}

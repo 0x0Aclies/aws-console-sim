@@ -1,0 +1,111 @@
+{
+  "id": "12-iam-group-account-bpa",
+  "kind": "challenge",
+  "title": "IAM Group Access & Account S3 BPA",
+  "difficulty": "Intermediate",
+  "category": "IAM & Storage Governance",
+  "estimatedMinutes": 15,
+  "services": [
+    "IAM",
+    "S3"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "A new developer `dev-new-hire` just joined with zero permissions, and bucket `corp-reports-123456789012` has bucket-level Block Public Access disabled. Instead of attaching inline policies directly to individual users, follow AWS governance best practices: (1) enable **account-level** S3 `BlockPublicPolicy=true` as an account-wide guardrail, and (2) grant `dev-new-hire` `s3:GetObject` on `corp-reports-123456789012/*` strictly via membership in an **IAM User Group** (not an inline or directly attached user policy).",
+  "seed": {
+    "s3AccountBpa": {
+      "BlockPublicAcls": false,
+      "IgnorePublicAcls": false,
+      "BlockPublicPolicy": false,
+      "RestrictPublicBuckets": false
+    },
+    "users": [
+      {
+        "UserName": "dev-new-hire"
+      }
+    ],
+    "buckets": [
+      {
+        "Name": "corp-reports-123456789012",
+        "Region": "us-east-1",
+        "PublicAccessBlock": {
+          "BlockPublicAcls": false,
+          "IgnorePublicAcls": false,
+          "BlockPublicPolicy": false,
+          "RestrictPublicBuckets": false
+        },
+        "Objects": [
+          {
+            "Key": "q1-summary.txt",
+            "Content": "Quarterly summary report (internal)\n",
+            "ContentType": "text/plain"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "enable-account-bpa-block-public-policy",
+      "title": "Enable account-level S3 BlockPublicPolicy",
+      "description": "Set BlockPublicPolicy=true at the account level via S3 Block Public Access (account settings / s3control).",
+      "hints": [
+        "Open S3 -> Account Block Public Access settings and enable BlockPublicPolicy.",
+        "Via CloudShell: aws s3control put-public-access-block --account-id 123456789012 --public-access-block-configuration BlockPublicAcls=false,IgnorePublicAcls=false,BlockPublicPolicy=true,RestrictPublicBuckets=false"
+      ],
+      "check": {
+        "type": "s3_account_bpa_flag",
+        "flags": {
+          "BlockPublicPolicy": true
+        }
+      }
+    },
+    {
+      "id": "grant-via-iam-group",
+      "title": "Grant dev-new-hire s3:GetObject via an IAM User Group",
+      "description": "Create an IAM group (e.g., ReportReaders), attach a least-privilege policy allowing s3:GetObject on arn:aws:s3:::corp-reports-123456789012/*, and add dev-new-hire to that group \u2014 do NOT attach inline/direct policies to dev-new-hire.",
+      "hints": [
+        "Open IAM -> User Groups -> Create group (e.g., 'ReportReaders').",
+        "Attach a policy allowing s3:GetObject strictly on arn:aws:s3:::corp-reports-123456789012/*.",
+        "Add user dev-new-hire to the group and leave dev-new-hire's direct/inline policies empty."
+      ],
+      "checks": [
+        {
+          "type": "iam_user_has_group_permission",
+          "userName": "dev-new-hire",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::corp-reports-123456789012/q1-summary.txt",
+          "forbidDirectUserGrant": true,
+          "forbidInlineUserPolicies": true
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-new-hire",
+          "action": "s3:DeleteBucket",
+          "resourceArn": "arn:aws:s3:::corp-reports-123456789012",
+          "expectIn": [
+            "IMPLICIT_DENY",
+            "EXPLICIT_DENY"
+          ]
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/dev-new-hire",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::unrelated-bucket-123456789012/secret.txt",
+          "expectIn": [
+            "IMPLICIT_DENY",
+            "EXPLICIT_DENY"
+          ]
+        }
+      ]
+    }
+  ],
+  "solutionNotes": "Account-level S3 Block Public Access provides a baseline guardrail that applies even when individual bucket-level settings are disabled. Granting permissions through IAM User Groups rather than inline user policies simplifies onboarding, offboarding, and least-privilege auditing.",
+  "solutionSteps": [
+    "Enable BlockPublicPolicy=true on the account-level S3 Block Public Access configuration.",
+    "Create an IAM group (e.g., ReportReaders) with a policy allowing s3:GetObject on arn:aws:s3:::corp-reports-123456789012/*.",
+    "Add dev-new-hire to the group without attaching any direct user policies.",
+    "Click Check Progress to verify all assertions pass."
+  ]
+}

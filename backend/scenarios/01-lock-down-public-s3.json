@@ -1,0 +1,140 @@
+{
+  "id": "01-lock-down-public-s3",
+  "kind": "challenge",
+  "title": "Lock Down a Public S3 Bucket",
+  "difficulty": "Beginner",
+  "category": "Storage & Security",
+  "estimatedMinutes": 10,
+  "services": [
+    "S3",
+    "IAM"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "A security scanner flagged `corp-public-reports-123456789012` as publicly readable: all four S3 Block Public Access settings are disabled and an overly broad bucket policy allows `Principal: *` to call `s3:GetObject`. Lock down the bucket completely while ensuring the `ReportingAppRole` IAM role can STILL read objects from the bucket.",
+  "seed": {
+    "roles": [
+      {
+        "RoleName": "ReportingAppRole",
+        "Description": "Application role that reads quarterly reports from S3",
+        "InlinePolicies": {
+          "ReadReports": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "AllowReadReports",
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject",
+                  "s3:ListBucket"
+                ],
+                "Resource": [
+                  "arn:aws:s3:::corp-public-reports-123456789012",
+                  "arn:aws:s3:::corp-public-reports-123456789012/*"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "buckets": [
+      {
+        "Name": "corp-public-reports-123456789012",
+        "Region": "us-east-1",
+        "PublicAccessBlock": {
+          "BlockPublicAcls": false,
+          "IgnorePublicAcls": false,
+          "BlockPublicPolicy": false,
+          "RestrictPublicBuckets": false
+        },
+        "Policy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "PublicReadGetObject",
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::corp-public-reports-123456789012/*"
+            }
+          ]
+        },
+        "Objects": [
+          {
+            "Key": "q4-earnings-draft.txt",
+            "Content": "CONFIDENTIAL: Q4 Draft Report - Internal Use Only\n",
+            "ContentType": "text/plain"
+          },
+          {
+            "Key": "public-notice.txt",
+            "Content": "Company compliance archive\n",
+            "ContentType": "text/plain"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "enable-bpa",
+      "title": "Enable all four S3 Block Public Access settings",
+      "description": "Turn on BlockPublicAcls, IgnorePublicAcls, BlockPublicPolicy, and RestrictPublicBuckets on corp-public-reports-123456789012.",
+      "hints": [
+        "Open S3 -> corp-public-reports-123456789012 -> Permissions tab.",
+        "Find 'Block public access (bucket settings)' and enable all four toggles.",
+        "Alternatively via CloudShell: aws s3api put-public-access-block --bucket corp-public-reports-123456789012 --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+      ],
+      "check": {
+        "type": "s3_bpa_all_enabled",
+        "bucket": "corp-public-reports-123456789012"
+      }
+    },
+    {
+      "id": "remove-public-policy",
+      "title": "Remove unrestricted public access from bucket policy",
+      "description": "Delete the bucket policy or replace Principal: '*' with a scoped principal (e.g., ReportingAppRole).",
+      "hints": [
+        "Check the Bucket Policy JSON editor in the Permissions tab.",
+        "Statement 'PublicReadGetObject' has Principal: '*' with no restricting condition.",
+        "Delete the bucket policy or scope Principal strictly to arn:aws:iam::123456789012:role/ReportingAppRole."
+      ],
+      "checks": [
+        {
+          "type": "s3_policy_not_public",
+          "bucket": "corp-public-reports-123456789012"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "anonymous",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::corp-public-reports-123456789012/q4-earnings-draft.txt",
+          "anonymous": true,
+          "expect": "IMPLICIT_DENY"
+        }
+      ]
+    },
+    {
+      "id": "preserve-app-role",
+      "title": "Preserve ReportingAppRole read access",
+      "description": "Verify that arn:aws:iam::123456789012:role/ReportingAppRole can still perform s3:GetObject on the bucket objects.",
+      "hints": [
+        "Do NOT add an explicit Deny blocking ReportingAppRole.",
+        "Test access in IAM Policy Simulator with principal ReportingAppRole, action s3:GetObject, resource arn:aws:s3:::corp-public-reports-123456789012/q4-earnings-draft.txt."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:role/ReportingAppRole",
+        "action": "s3:GetObject",
+        "resourceArn": "arn:aws:s3:::corp-public-reports-123456789012/q4-earnings-draft.txt",
+        "expect": "ALLOWED"
+      }
+    }
+  ],
+  "solutionNotes": "Defense in depth on S3 combines all four Block Public Access settings with least-privilege bucket policies. Removing the wildcard Principal prevents anonymous reads even if BPA were accidentally modified later, while ReportingAppRole keeps authorized access through its identity policy.",
+  "solutionSteps": [
+    "Enable all 4 Block Public Access toggles on corp-public-reports-123456789012.",
+    "Delete the wildcard bucket policy (or scope Principal to arn:aws:iam::123456789012:role/ReportingAppRole).",
+    "Confirm ReportingAppRole still gets ALLOWED for s3:GetObject in IAM Policy Simulator."
+  ]
+}

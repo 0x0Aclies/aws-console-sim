@@ -1,0 +1,102 @@
+{
+  "id": "20-rds-snapshot-iam-challenge",
+  "kind": "challenge",
+  "title": "Unblock RDS Pre-Release Snapshots with Least-Privilege IAM",
+  "difficulty": "Intermediate",
+  "category": "Databases & IAM",
+  "estimatedMinutes": 20,
+  "services": ["RDS", "IAM"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Release operator `db-operator` must capture a manual snapshot `prod-orders-pre-release` of RDS instance `prod-orders-db` before tonight's deployment. Right now `db-operator` is blocked from describing DB instances and creating snapshots by an overly restrictive policy. Grant `db-operator` `rds:CreateDBSnapshot` on `prod-orders-db` and `rds:DescribeDBInstances` while keeping `rds:DeleteDBInstance` DENIED — then take the manual snapshot `prod-orders-pre-release`.",
+  "seed": {
+    "users": [
+      {
+        "UserName": "db-operator",
+        "InlinePolicies": {
+          "RestrictedRdsAccess": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "DenyDestructiveAndSnapshot",
+                "Effect": "Deny",
+                "Action": [
+                  "rds:DeleteDBInstance",
+                  "rds:CreateDBSnapshot"
+                ],
+                "Resource": "arn:aws:rds:us-east-1:123456789012:db:prod-orders-db"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "rdsInstances": [
+      {
+        "DBInstanceIdentifier": "prod-orders-db",
+        "Region": "us-east-1",
+        "Engine": "postgres",
+        "DBInstanceClass": "db.t3.micro",
+        "AllocatedStorage": 20,
+        "MasterUsername": "dbadmin",
+        "MasterUserPassword": "LabPass1234!"
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "grant-snapshot-and-describe",
+      "title": "Allow rds:CreateDBSnapshot & rds:DescribeDBInstances while keeping rds:DeleteDBInstance denied",
+      "description": "Update IAM permissions for db-operator so rds:CreateDBSnapshot on prod-orders-db and rds:DescribeDBInstances on * are ALLOWED, while rds:DeleteDBInstance on prod-orders-db stays denied.",
+      "hints": [
+        "Inspect IAM -> Users -> db-operator -> Inline policy 'RestrictedRdsAccess'. Notice an explicit Deny blocks both rds:DeleteDBInstance and rds:CreateDBSnapshot.",
+        "Remove rds:CreateDBSnapshot from the Deny statement (keep rds:DeleteDBInstance denied) and add an Allow statement for rds:CreateDBSnapshot on arn:aws:rds:us-east-1:123456789012:db:prod-orders-db.",
+        "Add an Allow statement for rds:DescribeDBInstances on Resource '*'. Do NOT attach AmazonRDSFullAccess or allow rds:DeleteDBInstance."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/db-operator",
+          "action": "rds:CreateDBSnapshot",
+          "resourceArn": "arn:aws:rds:us-east-1:123456789012:db:prod-orders-db",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/db-operator",
+          "action": "rds:DescribeDBInstances",
+          "resourceArn": "*",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/db-operator",
+          "action": "rds:DeleteDBInstance",
+          "resourceArn": "arn:aws:rds:us-east-1:123456789012:db:prod-orders-db",
+          "expectIn": ["IMPLICIT_DENY", "EXPLICIT_DENY"]
+        }
+      ]
+    },
+    {
+      "id": "create-pre-release-snapshot",
+      "title": "Create manual snapshot prod-orders-pre-release",
+      "description": "Create a manual RDS DB snapshot named 'prod-orders-pre-release' from DB instance 'prod-orders-db'.",
+      "hints": [
+        "Open RDS -> Databases -> prod-orders-db -> Actions -> Take snapshot.",
+        "Set Snapshot name to 'prod-orders-pre-release' and confirm.",
+        "Via CloudShell: aws rds create-db-snapshot --db-instance-identifier prod-orders-db --db-snapshot-identifier prod-orders-pre-release"
+      ],
+      "check": {
+        "type": "rds_snapshot_exists",
+        "dbSnapshotIdentifier": "prod-orders-pre-release",
+        "dbInstanceIdentifier": "prod-orders-db"
+      }
+    }
+  ],
+  "solutionNotes": "Removing rds:CreateDBSnapshot from the explicit Deny while keeping rds:DeleteDBInstance denied restores safe backup operations under least privilege. Scoping rds:CreateDBSnapshot strictly to prod-orders-db prevents unintended snapshots of other databases while allowing rds:DescribeDBInstances on '*'.",
+  "solutionSteps": [
+    "Edit db-operator's inline policy 'RestrictedRdsAccess' to keep an explicit Deny on rds:DeleteDBInstance for arn:aws:rds:us-east-1:123456789012:db:prod-orders-db.",
+    "Add Allow statements for rds:CreateDBSnapshot on arn:aws:rds:us-east-1:123456789012:db:prod-orders-db and rds:DescribeDBInstances on '*'.",
+    "Create the manual snapshot via RDS Console or CLI: aws rds create-db-snapshot --db-instance-identifier prod-orders-db --db-snapshot-identifier prod-orders-pre-release."
+  ]
+}

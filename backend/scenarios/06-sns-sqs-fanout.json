@@ -1,0 +1,55 @@
+{
+  "id": "06-sns-sqs-fanout",
+  "kind": "lab",
+  "title": "Wire Up SNS-to-SQS Fan-Out",
+  "difficulty": "Beginner",
+  "category": "Messaging & Integration",
+  "estimatedMinutes": 10,
+  "services": [
+    "SNS",
+    "SQS"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Your order service publishes domain events to the SNS topic `orders-events`, and a downstream worker polls the SQS queue `orders-worker`. Right now, no subscription links them, so published order events are dropped. Subscribe the `orders-worker` SQS queue to the `orders-events` SNS topic so events fan out cleanly.",
+  "seed": {
+    "sqsQueues": [
+      {
+        "QueueName": "orders-worker",
+        "Region": "us-east-1",
+        "Attributes": {
+          "VisibilityTimeout": "30"
+        }
+      }
+    ],
+    "snsTopics": [
+      {
+        "Name": "orders-events",
+        "Region": "us-east-1"
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "subscribe-sqs-to-sns",
+      "title": "Subscribe orders-worker SQS queue to orders-events SNS topic",
+      "description": "Create an SQS-protocol subscription on SNS topic orders-events pointing to the ARN of SQS queue orders-worker.",
+      "hints": [
+        "Copy the queue ARN from SQS -> orders-worker (arn:aws:sqs:us-east-1:123456789012:orders-worker).",
+        "Open SNS -> orders-events -> Create subscription with Protocol 'sqs' and Endpoint set to the orders-worker queue ARN.",
+        "Via CloudShell: aws sns subscribe --topic-arn arn:aws:sns:us-east-1:123456789012:orders-events --protocol sqs --notification-endpoint arn:aws:sqs:us-east-1:123456789012:orders-worker"
+      ],
+      "check": {
+        "type": "sns_sqs_subscription",
+        "topicName": "orders-events",
+        "queueName": "orders-worker"
+      }
+    }
+  ],
+  "solutionNotes": "The SNS-to-SQS fan-out pattern decouples event producers from consumers. Publishing once to an SNS topic delivers copies to every subscribed SQS queue, letting independent workers process events reliably at their own pace.",
+  "solutionSteps": [
+    "Look up the ARN for SQS queue orders-worker (arn:aws:sqs:us-east-1:123456789012:orders-worker).",
+    "Subscribe that queue ARN to SNS topic orders-events using protocol 'sqs'.",
+    "Click Check Progress to confirm the fan-out subscription is active."
+  ]
+}

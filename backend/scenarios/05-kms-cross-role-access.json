@@ -1,0 +1,170 @@
+{
+  "id": "05-kms-cross-role-access",
+  "kind": "challenge",
+  "title": "KMS Key Policy & Cross-Role Access",
+  "difficulty": "Advanced",
+  "category": "Cryptography & IAM",
+  "estimatedMinutes": 20,
+  "services": [
+    "KMS",
+    "IAM",
+    "STS"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Service user `ci-deployer` needs to assume `PaymentsDecryptRole` and use KMS key `alias/payments-cmk` to call `kms:Decrypt`. Two problems are blocking it: (1) `PaymentsDecryptRole`'s trust policy does NOT trust `ci-deployer` (it only trusts an unrelated role), and (2) the KMS key policy on `alias/payments-cmk` explicitly omits/denies `PaymentsDecryptRole`. Fix both policies so `ci-deployer` can assume the role and `PaymentsDecryptRole` can decrypt \u2014 while ensuring `dev-intern` remains DENIED `kms:Decrypt`.",
+  "seed": {
+    "users": [
+      {
+        "UserName": "ci-deployer",
+        "InlinePolicies": {
+          "AssumePaymentsRole": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": "sts:AssumeRole",
+                "Resource": "arn:aws:iam::123456789012:role/PaymentsDecryptRole"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "UserName": "dev-intern",
+        "InlinePolicies": {
+          "NoKmsAccess": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": "s3:ListAllMyBuckets",
+                "Resource": "*"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "roles": [
+      {
+        "RoleName": "PaymentsDecryptRole",
+        "Description": "Role used by CI to decrypt payment configuration secrets",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "WrongPrincipalTrust",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "arn:aws:iam::123456789012:role/LegacyUnrelatedRole"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "InlinePolicies": {
+          "UsePaymentsKey": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "kms:Decrypt",
+                  "kms:DescribeKey"
+                ],
+                "Resource": "*"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "kmsKeys": [
+      {
+        "Region": "us-east-1",
+        "Description": "Customer-managed key for encrypting payment configs",
+        "Alias": "alias/payments-cmk",
+        "Policy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableRootAdmin",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "arn:aws:iam::123456789012:root"
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            },
+            {
+              "Sid": "BlockDecryptRole",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "arn:aws:iam::123456789012:role/PaymentsDecryptRole"
+              },
+              "Action": "kms:Decrypt",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "fix-trust-policy",
+      "title": "Allow ci-deployer to assume PaymentsDecryptRole",
+      "description": "Update PaymentsDecryptRole's trust policy (AssumeRolePolicyDocument) to trust arn:aws:iam::123456789012:user/ci-deployer.",
+      "hints": [
+        "Open IAM -> Roles -> PaymentsDecryptRole -> Trust Policy JSON editor.",
+        "Change Principal.AWS from LegacyUnrelatedRole to arn:aws:iam::123456789012:user/ci-deployer."
+      ],
+      "check": {
+        "type": "sts_assume_role",
+        "callerArn": "arn:aws:iam::123456789012:user/ci-deployer",
+        "roleArn": "arn:aws:iam::123456789012:role/PaymentsDecryptRole",
+        "expect": "ALLOWED"
+      }
+    },
+    {
+      "id": "fix-kms-policy",
+      "title": "Allow PaymentsDecryptRole to call kms:Decrypt on alias/payments-cmk",
+      "description": "Remove the explicit Deny on PaymentsDecryptRole from the key policy of alias/payments-cmk (and grant kms:Decrypt explicitly to the role).",
+      "hints": [
+        "Open KMS -> alias/payments-cmk -> Key Policy JSON editor.",
+        "Notice statement 'BlockDecryptRole' has Effect: 'Deny' for PaymentsDecryptRole on kms:Decrypt.",
+        "Replace it with an Allow statement for Principal arn:aws:iam::123456789012:role/PaymentsDecryptRole with Action [\"kms:Decrypt\", \"kms:DescribeKey\"]."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:role/PaymentsDecryptRole",
+        "action": "kms:Decrypt",
+        "resourceArn": "arn:aws:kms:us-east-1:123456789012:alias/payments-cmk",
+        "expect": "ALLOWED"
+      }
+    },
+    {
+      "id": "keep-intern-denied",
+      "title": "Ensure dev-intern remains denied kms:Decrypt",
+      "description": "Do NOT add Principal: '*' to the KMS key policy.",
+      "hints": [
+        "Verify with IAM Policy Simulator that dev-intern calling kms:Decrypt on alias/payments-cmk returns IMPLICIT_DENY or EXPLICIT_DENY.",
+        "Keep KMS key policy principals scoped strictly to root and PaymentsDecryptRole."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/dev-intern",
+        "action": "kms:Decrypt",
+        "resourceArn": "arn:aws:kms:us-east-1:123456789012:alias/payments-cmk",
+        "expect": "IMPLICIT_DENY"
+      }
+    }
+  ],
+  "solutionNotes": "Cross-principal KMS decryption requires trust on both sides: (1) STS AssumeRole requires the caller's identity policy AND the role's trust policy to agree; (2) KMS access checks the key policy explicitly \u2014 an explicit Deny in the key policy overrides any IAM role policy, and granting Principal: '*' would dangerously expose the key to unauthorized users.",
+  "solutionSteps": [
+    "Edit IAM role PaymentsDecryptRole trust policy to allow Principal arn:aws:iam::123456789012:user/ci-deployer for sts:AssumeRole.",
+    "Edit KMS key policy for alias/payments-cmk to remove BlockDecryptRole Deny and add Allow kms:Decrypt for PaymentsDecryptRole.",
+    "Click Check Progress to verify all 3 assertions pass."
+  ]
+}

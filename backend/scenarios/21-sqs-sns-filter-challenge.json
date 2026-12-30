@@ -1,0 +1,82 @@
+{
+  "id": "21-sqs-sns-filter-challenge",
+  "kind": "challenge",
+  "title": "Fix Misconfigured SNS Subscription Filter & Raw Delivery",
+  "difficulty": "Intermediate",
+  "category": "Messaging & Integration",
+  "estimatedMinutes": 15,
+  "services": ["SNS", "SQS"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "High-priority orders published to SNS topic `order-topic` are never arriving in SQS queue `priority-orders-queue`, and downstream consumers expect raw JSON payloads without the SNS envelope wrapper. Inspect the existing subscription and fix both its `FilterPolicy` and `RawMessageDelivery` attribute.",
+  "seed": {
+    "sqsQueues": [
+      {
+        "QueueName": "priority-orders-queue",
+        "Region": "us-east-1"
+      }
+    ],
+    "snsTopics": [
+      {
+        "Name": "order-topic",
+        "Region": "us-east-1"
+      }
+    ],
+    "snsSubscriptions": [
+      {
+        "TopicName": "order-topic",
+        "QueueName": "priority-orders-queue",
+        "Protocol": "sqs",
+        "Region": "us-east-1",
+        "Attributes": {
+          "FilterPolicy": {
+            "priority": ["low"]
+          },
+          "RawMessageDelivery": false
+        }
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "fix-filter-policy",
+      "title": "Filter SNS subscription for priority = [\"high\"]",
+      "description": "Update the FilterPolicy attribute on the order-topic -> priority-orders-queue subscription to {\"priority\": [\"high\"]}.",
+      "hints": [
+        "Open SNS -> Topics -> order-topic and click the subscription targeting priority-orders-queue.",
+        "Inspect the Subscription filter policy — it currently matches {\"priority\": [\"low\"]} instead of high-priority messages.",
+        "Update FilterPolicy to {\"priority\": [\"high\"]} (via Console Edit or aws sns set-subscription-attributes --attribute-name FilterPolicy)."
+      ],
+      "check": {
+        "type": "sns_subscription_attributes",
+        "topicName": "order-topic",
+        "queueName": "priority-orders-queue",
+        "filterPolicyEquals": {
+          "priority": ["high"]
+        }
+      }
+    },
+    {
+      "id": "enable-raw-delivery",
+      "title": "Enable RawMessageDelivery on the subscription",
+      "description": "Set RawMessageDelivery to true on the order-topic -> priority-orders-queue subscription so SQS receives the raw message body.",
+      "hints": [
+        "On the same SNS subscription settings page, look for 'Enable raw message delivery'.",
+        "Currently RawMessageDelivery is set to false, wrapping SQS payloads in an SNS JSON envelope.",
+        "Enable raw message delivery (via Console Edit or aws sns set-subscription-attributes --attribute-name RawMessageDelivery --attribute-value true)."
+      ],
+      "check": {
+        "type": "sns_subscription_attributes",
+        "topicName": "order-topic",
+        "queueName": "priority-orders-queue",
+        "rawMessageDelivery": true
+      }
+    }
+  ],
+  "solutionNotes": "SNS subscription filter policies offload message filtering from consumers to SNS so SQS queues only receive relevant events. Enabling RawMessageDelivery strips the outer SNS envelope so downstream workers receive the original payload directly.",
+  "solutionSteps": [
+    "List subscriptions for topic order-topic to get the SubscriptionArn for priority-orders-queue.",
+    "Update FilterPolicy: aws sns set-subscription-attributes --subscription-arn <sub-arn> --attribute-name FilterPolicy --attribute-value '{\"priority\":[\"high\"]}'",
+    "Enable raw delivery: aws sns set-subscription-attributes --subscription-arn <sub-arn> --attribute-name RawMessageDelivery --attribute-value true"
+  ]
+}

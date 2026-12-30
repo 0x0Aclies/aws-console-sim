@@ -1,0 +1,19 @@
+# Python
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/data/
+.pytest_cache/
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime logs / pids
+.run/
+
+# Env & temporary screenshots
+.env
+*.log
+e2e-screenshots/
+ui-refs/

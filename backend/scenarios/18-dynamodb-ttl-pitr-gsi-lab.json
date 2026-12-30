@@ -1,0 +1,86 @@
+{
+  "id": "18-dynamodb-ttl-pitr-gsi-lab",
+  "kind": "lab",
+  "title": "Enable DynamoDB GSI, TTL, and Point-in-Time Recovery (PITR)",
+  "difficulty": "Intermediate",
+  "category": "Databases",
+  "estimatedMinutes": 15,
+  "services": ["DynamoDB"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "A starter DynamoDB table `sessions` (partition key `sessionId`) is already deployed. Production readiness requires three enhancements: (1) a Global Secondary Index `userId-index` so services can query active sessions by user, (2) Time to Live (TTL) on attribute `expiresAt` to automatically expire stale sessions, and (3) Point-in-Time Recovery (PITR) for continuous backup protection.",
+  "seed": {
+    "dynamoTables": [
+      {
+        "TableName": "sessions",
+        "Region": "us-east-1",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "sessionId",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "sessionId",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST"
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "add-userid-gsi",
+      "title": "Add Global Secondary Index userId-index to sessions",
+      "description": "Create a GSI named 'userId-index' (partition key 'userId' type S) on table 'sessions'.",
+      "hints": [
+        "Open DynamoDB -> Tables -> sessions -> Indexes -> Create index.",
+        "Set Partition key to 'userId' (String) and Index name to 'userId-index'.",
+        "Via CloudShell: aws dynamodb update-table --table-name sessions --attribute-definitions AttributeName=userId,AttributeType=S --global-secondary-index-updates '[{\"Create\":{\"IndexName\":\"userId-index\",\"KeySchema\":[{\"AttributeName\":\"userId\",\"KeyType\":\"HASH\"}],\"Projection\":{\"ProjectionType\":\"ALL\"}}}]'"
+      ],
+      "check": {
+        "type": "dynamodb_table_features",
+        "tableName": "sessions",
+        "gsiName": "userId-index"
+      }
+    },
+    {
+      "id": "enable-ttl-expires-at",
+      "title": "Enable TTL on attribute expiresAt",
+      "description": "Enable DynamoDB Time to Live (TTL) on table 'sessions' using attribute name 'expiresAt'.",
+      "hints": [
+        "Open DynamoDB -> Tables -> sessions -> Additional settings -> Time to Live (TTL) -> Turn on.",
+        "Enter 'expiresAt' as the TTL attribute name.",
+        "Via CloudShell: aws dynamodb update-time-to-live --table-name sessions --time-to-live-specification Enabled=true,AttributeName=expiresAt"
+      ],
+      "check": {
+        "type": "dynamodb_table_features",
+        "tableName": "sessions",
+        "ttlAttributeName": "expiresAt"
+      }
+    },
+    {
+      "id": "enable-pitr",
+      "title": "Enable Point-in-Time Recovery (PITR)",
+      "description": "Enable continuous backups / Point-in-Time Recovery on table 'sessions'.",
+      "hints": [
+        "Open DynamoDB -> Tables -> sessions -> Backups -> Point-in-time recovery (PITR) -> Edit -> Turn on.",
+        "Via CloudShell: aws dynamodb update-continuous-backups --table-name sessions --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true"
+      ],
+      "check": {
+        "type": "dynamodb_table_features",
+        "tableName": "sessions",
+        "pitrEnabled": true
+      }
+    }
+  ],
+  "solutionNotes": "GSIs enable alternate query access patterns without expensive full-table scans, TTL removes expired session items automatically at zero write-capacity cost, and PITR provides continuous second-granularity backup protection against accidental deletes or bad writes.",
+  "solutionSteps": [
+    "Console: DynamoDB -> Tables -> sessions -> Indexes -> Create index -> Partition key 'userId' (S), Index name 'userId-index', Projection ALL. CLI: aws dynamodb update-table --table-name sessions --attribute-definitions AttributeName=sessionId,AttributeType=S AttributeName=userId,AttributeType=S --global-secondary-index-updates '[{\"Create\":{\"IndexName\":\"userId-index\",\"KeySchema\":[{\"AttributeName\":\"userId\",\"KeyType\":\"HASH\"}],\"Projection\":{\"ProjectionType\":\"ALL\"}}}]'",
+    "Console: DynamoDB -> Tables -> sessions -> Additional settings -> Time to Live -> Turn on with attribute 'expiresAt'. CLI: aws dynamodb update-time-to-live --table-name sessions --time-to-live-specification Enabled=true,AttributeName=expiresAt",
+    "Console: DynamoDB -> Tables -> sessions -> Backups -> Edit Point-in-time recovery -> Enable. CLI: aws dynamodb update-continuous-backups --table-name sessions --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true",
+    "Click Check Progress to confirm the GSI, TTL, and PITR are all active."
+  ]
+}

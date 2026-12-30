@@ -1,0 +1,120 @@
+{
+  "id": "11-ecr-repo-policy-lockdown",
+  "kind": "challenge",
+  "title": "Fix & Lock Down an ECR Repository Policy",
+  "difficulty": "Advanced",
+  "category": "Containers & Security",
+  "estimatedMinutes": 20,
+  "services": [
+    "ECR",
+    "IAM"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Container repository `platform/api` contains a synthetic image manifest (`v1.0.0`), but its repository policy currently has a misconfigured explicit `Deny` blocking `AppReadOnlyRole` from calling `ecr:DescribeImages`, and it fails to protect the repository from deletion. Update the repository policy so `AppReadOnlyRole` CAN call `ecr:DescribeImages`, while explicitly denying `ecr:DeleteRepository` \u2014 and never grant `Principal: '*'`.",
+  "seed": {
+    "roles": [
+      {
+        "RoleName": "AppReadOnlyRole",
+        "Description": "Read-only role for platform engineers inspecting ECR images",
+        "InlinePolicies": {
+          "EcrInspect": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "AllowInspectPlatformApi",
+                "Effect": "Allow",
+                "Action": [
+                  "ecr:DescribeImages",
+                  "ecr:ListImages",
+                  "ecr:GetDownloadUrlForLayer"
+                ],
+                "Resource": "arn:aws:ecr:us-east-1:123456789012:repository/platform/api"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "ecrRepos": [
+      {
+        "RepositoryName": "platform/api",
+        "Region": "us-east-1",
+        "Images": [
+          {
+            "ImageTag": "v1.0.0"
+          }
+        ],
+        "Policy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "BrokenDenyDescribe",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "arn:aws:iam::123456789012:role/AppReadOnlyRole"
+              },
+              "Action": "ecr:DescribeImages",
+              "Resource": "arn:aws:ecr:us-east-1:123456789012:repository/platform/api"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-describe-images",
+      "title": "Allow AppReadOnlyRole to call ecr:DescribeImages on platform/api",
+      "description": "Remove the explicit Deny on ecr:DescribeImages for AppReadOnlyRole from the repository policy on platform/api while keeping anonymous callers denied.",
+      "hints": [
+        "Open ECR -> platform/api -> Repository policy.",
+        "Remove statement 'BrokenDenyDescribe' that denies ecr:DescribeImages for AppReadOnlyRole.",
+        "Do NOT add Principal: '*' with Effect: Allow."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:role/AppReadOnlyRole",
+          "action": "ecr:DescribeImages",
+          "resourceArn": "arn:aws:ecr:us-east-1:123456789012:repository/platform/api",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "anonymous",
+          "action": "ecr:DescribeImages",
+          "resourceArn": "arn:aws:ecr:us-east-1:123456789012:repository/platform/api",
+          "anonymous": true,
+          "expectIn": [
+            "IMPLICIT_DENY",
+            "EXPLICIT_DENY"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deny-delete-repository",
+      "title": "Explicitly deny ecr:DeleteRepository on platform/api",
+      "description": "Add an explicit Deny statement blocking AppReadOnlyRole from calling ecr:DeleteRepository on platform/api.",
+      "hints": [
+        "Open ECR -> platform/api -> Repository policy and preserve existing JSON structure while adding a new Deny statement.",
+        "Add a statement with Effect: 'Deny', Principal: { 'AWS': 'arn:aws:iam::123456789012:role/AppReadOnlyRole' } (or '*'), Action: 'ecr:DeleteRepository', Resource: 'arn:aws:ecr:us-east-1:123456789012:repository/platform/api'."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:role/AppReadOnlyRole",
+        "action": "ecr:DeleteRepository",
+        "resourceArn": "arn:aws:ecr:us-east-1:123456789012:repository/platform/api",
+        "expect": "EXPLICIT_DENY"
+      }
+    }
+  ],
+  "solutionNotes": "ECR repository policies are resource-based policies: an explicit Deny overrides every identity-policy Allow. Removing the accidental Deny on ecr:DescribeImages restores inspection access for AppReadOnlyRole, while an explicit Deny on ecr:DeleteRepository enforces a durable safety guardrail against accidental deletion.",
+  "solutionSteps": [
+    "Open ECR repository platform/api and edit its Repository Policy JSON.",
+    "Remove the Deny statement on ecr:DescribeImages.",
+    "Add an explicit Deny statement on ecr:DeleteRepository for AppReadOnlyRole (or Principal '*').",
+    "Click Check Progress to verify both checks pass."
+  ]
+}

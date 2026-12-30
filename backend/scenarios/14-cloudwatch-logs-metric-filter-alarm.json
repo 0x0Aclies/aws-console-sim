@@ -1,0 +1,80 @@
+{
+  "id": "14-cloudwatch-logs-metric-filter-alarm",
+  "kind": "lab",
+  "title": "Build a CloudWatch Log Metric Filter & Error Alarm",
+  "difficulty": "Intermediate",
+  "category": "Observability",
+  "estimatedMinutes": 15,
+  "services": [
+    "CloudWatch"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Checkout service logs arrive in `/aws/app/checkout` with retention set to Never expire and no automated error alerting. Configure a 14-day (or shorter <= 30 days) retention policy, add a metric filter `checkout-error-filter` that counts `ERROR` log events into `Checkout/Errors` `ErrorCount`, and create an alarm `checkout-error-alarm` firing when `ErrorCount >= 1`.",
+  "seed": {
+    "cwLogGroups": [
+      {
+        "LogGroupName": "/aws/app/checkout",
+        "Region": "us-east-1",
+        "LogStreams": [
+          "api-1"
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "set-log-retention",
+      "title": "Set retention on /aws/app/checkout to <= 30 days",
+      "description": "Replace Never expire with a bounded retention policy (for example, 14 days).",
+      "hints": [
+        "Open CloudWatch -> Log groups -> select /aws/app/checkout -> Edit retention.",
+        "Pick 14 days (or any value <= 30 days)."
+      ],
+      "check": {
+        "type": "cw_log_group_retention",
+        "logGroupName": "/aws/app/checkout",
+        "maxDays": 30
+      }
+    },
+    {
+      "id": "create-metric-filter",
+      "title": "Create metric filter checkout-error-filter for ERROR events",
+      "description": "Create metric filter 'checkout-error-filter' on /aws/app/checkout matching 'ERROR' and publishing namespace 'Checkout/Errors', metric 'ErrorCount'.",
+      "hints": [
+        "Open CloudWatch -> Log groups -> /aws/app/checkout -> Metric filters -> Create metric filter.",
+        "Use Filter pattern: ERROR, Namespace: Checkout/Errors, Metric name: ErrorCount, Value: 1."
+      ],
+      "check": {
+        "type": "cw_metric_filter_exists",
+        "logGroupName": "/aws/app/checkout",
+        "filterName": "checkout-error-filter",
+        "patternContains": "ERROR",
+        "metricNamespace": "Checkout/Errors",
+        "metricName": "ErrorCount"
+      }
+    },
+    {
+      "id": "create-error-alarm",
+      "title": "Create alarm checkout-error-alarm (ErrorCount >= 1)",
+      "description": "Create CloudWatch alarm 'checkout-error-alarm' monitoring Checkout/Errors ErrorCount with threshold >= 1.",
+      "hints": [
+        "Open CloudWatch -> Alarms -> Create alarm.",
+        "Select namespace Checkout/Errors, metric ErrorCount, comparison GreaterThanOrEqualToThreshold, threshold 1."
+      ],
+      "check": {
+        "type": "cw_alarm_exists",
+        "alarmName": "checkout-error-alarm",
+        "namespace": "Checkout/Errors",
+        "metricName": "ErrorCount",
+        "minThreshold": 1
+      }
+    }
+  ],
+  "solutionNotes": "Bounding log retention controls storage cost, metric filters convert unstructured log lines into queryable CloudWatch metrics, and alarms detect threshold breaches automatically.",
+  "solutionSteps": [
+    "Set retention policy on /aws/app/checkout to 14 days.",
+    "Create metric filter 'checkout-error-filter' matching 'ERROR' -> Checkout/Errors:ErrorCount (value 1).",
+    "Create metric alarm 'checkout-error-alarm' on Checkout/Errors:ErrorCount with threshold >= 1."
+  ]
+}

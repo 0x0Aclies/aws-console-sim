@@ -1,0 +1,53 @@
+{
+  "id": "17-sqs-dlq-redrive-lab",
+  "kind": "lab",
+  "title": "Configure SQS Dead-Letter Queue (DLQ) & Long Polling",
+  "difficulty": "Intermediate",
+  "category": "Messaging & Integration",
+  "estimatedMinutes": 15,
+  "services": ["SQS"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Poison-pill messages can stall order consumers forever unless failed deliveries are isolated. In this guided lab, create a dead-letter queue (`orders-dlq`) and a main queue (`orders-main`) configured with a `RedrivePolicy` that moves messages to `orders-dlq` after 3 receives (`maxReceiveCount: 3`), plus long polling (`ReceiveMessageWaitTimeSeconds >= 10`) to reduce empty polls.",
+  "seed": {},
+  "objectives": [
+    {
+      "id": "create-orders-dlq",
+      "title": "Create dead-letter queue orders-dlq",
+      "description": "Create a standard SQS queue named 'orders-dlq' in us-east-1.",
+      "hints": [
+        "Open SQS -> Create queue -> Standard, name it 'orders-dlq'.",
+        "Via CloudShell: aws sqs create-queue --queue-name orders-dlq",
+        "Note its QueueArn (arn:aws:sqs:us-east-1:123456789012:orders-dlq) for the redrive policy."
+      ],
+      "check": {
+        "type": "sqs_queue_exists",
+        "queueName": "orders-dlq"
+      }
+    },
+    {
+      "id": "configure-orders-main-redrive",
+      "title": "Create orders-main with DLQ redrive (maxReceiveCount=3) and long polling (>=10s)",
+      "description": "Create SQS queue 'orders-main' with RedrivePolicy pointing to 'orders-dlq' (maxReceiveCount: 3) and ReceiveMessageWaitTimeSeconds >= 10.",
+      "hints": [
+        "Open SQS -> Create queue -> Standard, name it 'orders-main'.",
+        "Set Receive message wait time to 10 (or up to 20) seconds to enable long polling.",
+        "Enable Dead-letter queue, choose 'orders-dlq' (arn:aws:sqs:us-east-1:123456789012:orders-dlq), and set Maximum receives to 3."
+      ],
+      "check": {
+        "type": "sqs_dlq_redrive",
+        "queueName": "orders-main",
+        "dlqName": "orders-dlq",
+        "maxReceiveCount": 3,
+        "minReceiveWaitSeconds": 10
+      }
+    }
+  ],
+  "solutionNotes": "A Dead-Letter Queue prevents unprocessable messages from blocking healthy traffic indefinitely while preserving them for inspection and replay. Combining a RedrivePolicy (maxReceiveCount=3) with long polling (ReceiveMessageWaitTimeSeconds >= 10) is an AWS SQS reliability and cost best practice.",
+  "solutionSteps": [
+    "Console: SQS -> Create queue -> Standard -> Name: 'orders-dlq' -> Create queue. CLI: aws sqs create-queue --queue-name orders-dlq",
+    "Retrieve the DLQ ARN (arn:aws:sqs:us-east-1:123456789012:orders-dlq). CLI: aws sqs get-queue-attributes --queue-url http://localhost:8000/123456789012/orders-dlq --attribute-names QueueArn",
+    "Console: SQS -> Create queue -> Standard -> Name: 'orders-main' -> set Receive message wait time = 10s -> enable Dead-letter queue pointing to 'orders-dlq' with Maximum receives = 3. CLI: aws sqs create-queue --queue-name orders-main --attributes '{\"ReceiveMessageWaitTimeSeconds\":\"10\",\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"arn:aws:sqs:us-east-1:123456789012:orders-dlq\\\",\\\"maxReceiveCount\\\":3}\"}'",
+    "Click Check Progress to verify both queues, the redrive policy, and long polling settings."
+  ]
+}

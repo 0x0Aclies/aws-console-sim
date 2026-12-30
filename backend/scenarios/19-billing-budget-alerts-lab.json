@@ -1,0 +1,43 @@
+{
+  "id": "19-billing-budget-alerts-lab",
+  "kind": "lab",
+  "title": "Create a Monthly AWS Cost Budget with Alert Thresholds",
+  "difficulty": "Beginner",
+  "category": "Cost Management & Billing",
+  "estimatedMinutes": 10,
+  "services": ["Billing", "Budgets"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Before developers spin up test environments, set up proactive cost guardrails using AWS Budgets. Create a monthly `COST` budget named `monthly-dev-budget` with a `$100 USD` limit and at least two email alert notifications: one for `ACTUAL` spend and one for `FORECASTED` spend (use synthetic address `alerts@example.com`).",
+  "seed": {},
+  "objectives": [
+    {
+      "id": "create-monthly-dev-budget",
+      "title": "Create monthly-dev-budget ($100 USD) with ACTUAL and FORECASTED alerts",
+      "description": "Create COST budget 'monthly-dev-budget' (MONTHLY, 100 USD) with at least 2 notifications including both ACTUAL and FORECASTED notification types.",
+      "hints": [
+        "Open Billing and Cost Management -> Budgets -> Create budget.",
+        "Configure Budget name 'monthly-dev-budget', type 'COST', period 'MONTHLY', limit '100' USD.",
+        "Add two email notifications to alerts@example.com: one ACTUAL (> 80%) and one FORECASTED (> 100%)."
+      ],
+      "check": {
+        "type": "budget_exists_with_alerts",
+        "budgetName": "monthly-dev-budget",
+        "budgetType": "COST",
+        "timeUnit": "MONTHLY",
+        "limitAmount": 100,
+        "limitUnit": "USD",
+        "minNotifications": 2,
+        "requiredNotificationTypes": ["ACTUAL", "FORECASTED"]
+      }
+    }
+  ],
+  "solutionNotes": "AWS Budgets is a global service hosted in us-east-1. Pairing an ACTUAL spend alert (e.g., 80% threshold) with a FORECASTED alert (e.g., 100% threshold) gives engineering teams early warning before monthly spend exceeds budget.",
+  "solutionSteps": [
+    "Console: Billing and Cost Management -> Budgets -> Create budget -> Customize -> Cost budget.",
+    "Set Budget name to 'monthly-dev-budget', Period to 'MONTHLY', and Budgeted amount to '100' USD.",
+    "Configure two alert thresholds: Alert 1 with type ACTUAL (GREATER_THAN 80%) and Alert 2 with type FORECASTED (GREATER_THAN 100%), notifying synthetic email alerts@example.com.",
+    "CLI equivalent: aws budgets create-budget --account-id 123456789012 --budget '{\"BudgetName\":\"monthly-dev-budget\",\"BudgetLimit\":{\"Amount\":\"100\",\"Unit\":\"USD\"},\"TimeUnit\":\"MONTHLY\",\"BudgetType\":\"COST\"}' --notifications-with-subscribers '[{\"Notification\":{\"NotificationType\":\"ACTUAL\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":80,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"alerts@example.com\"}]},{\"Notification\":{\"NotificationType\":\"FORECASTED\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":100,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"alerts@example.com\"}]}]'",
+    "Click Check Progress to verify the budget and both alert notifications."
+  ]
+}

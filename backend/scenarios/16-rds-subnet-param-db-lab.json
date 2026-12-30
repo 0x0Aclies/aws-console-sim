@@ -1,0 +1,90 @@
+{
+  "id": "16-rds-subnet-param-db-lab",
+  "kind": "lab",
+  "title": "Provision an RDS PostgreSQL Instance with Subnet & Parameter Groups",
+  "difficulty": "Intermediate",
+  "category": "Databases",
+  "estimatedMinutes": 20,
+  "services": ["RDS", "VPC"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Your application team needs a PostgreSQL database backed by dedicated networking and parameter configuration. A VPC (`orders-vpc`) with two private subnets across `us-east-1a` and `us-east-1b` is pre-seeded. Follow the guided steps to create a DB subnet group (`app-db-subnets`), create a PostgreSQL parameter group (`app-pg16-params`), and launch the RDS instance `app-orders-db` attached to both.",
+  "seed": {
+    "vpcs": [
+      {
+        "Name": "orders-vpc",
+        "Region": "us-east-1",
+        "CidrBlock": "10.20.0.0/16",
+        "Subnets": [
+          {
+            "Name": "orders-db-a",
+            "CidrBlock": "10.20.10.0/24",
+            "AvailabilityZone": "us-east-1a"
+          },
+          {
+            "Name": "orders-db-b",
+            "CidrBlock": "10.20.20.0/24",
+            "AvailabilityZone": "us-east-1b"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "create-db-subnet-group",
+      "title": "Create DB subnet group app-db-subnets spanning 2 AZs",
+      "description": "Create an RDS DB subnet group named 'app-db-subnets' containing at least 2 subnets from orders-vpc.",
+      "hints": [
+        "Open VPC -> Subnets to copy the subnet IDs for orders-db-a (us-east-1a) and orders-db-b (us-east-1b).",
+        "Open RDS -> Subnet groups -> Create DB subnet group named 'app-db-subnets' and select both subnets.",
+        "Via CloudShell: aws rds create-db-subnet-group --db-subnet-group-name app-db-subnets --db-subnet-group-description 'Orders DB subnets' --subnet-ids <subnet-a> <subnet-b>"
+      ],
+      "check": {
+        "type": "rds_subnet_group_exists",
+        "groupName": "app-db-subnets",
+        "minSubnets": 2
+      }
+    },
+    {
+      "id": "create-db-param-group",
+      "title": "Create PostgreSQL parameter group app-pg16-params",
+      "description": "Create an RDS DB parameter group named 'app-pg16-params' with a family starting with 'postgres' (e.g., postgres16).",
+      "hints": [
+        "Open RDS -> Parameter groups -> Create parameter group.",
+        "Set Parameter group family to 'postgres16' and Group name to 'app-pg16-params'.",
+        "Via CloudShell: aws rds create-db-parameter-group --db-parameter-group-name app-pg16-params --db-parameter-group-family postgres16 --description 'Orders PG16 parameters'"
+      ],
+      "check": {
+        "type": "rds_parameter_group_exists",
+        "groupName": "app-pg16-params",
+        "familyPrefix": "postgres"
+      }
+    },
+    {
+      "id": "launch-rds-instance",
+      "title": "Launch PostgreSQL instance app-orders-db",
+      "description": "Create an RDS PostgreSQL DB instance named 'app-orders-db' using DB subnet group 'app-db-subnets' and parameter group 'app-pg16-params'.",
+      "hints": [
+        "Open RDS -> Databases -> Create database, select PostgreSQL, and set DB instance identifier to 'app-orders-db'.",
+        "Under Connectivity choose subnet group 'app-db-subnets'; under Additional configuration choose parameter group 'app-pg16-params'.",
+        "Via CloudShell: aws rds create-db-instance --db-instance-identifier app-orders-db --engine postgres --db-instance-class db.t3.micro --allocated-storage 20 --master-username dbadmin --master-user-password LabPass1234! --db-subnet-group-name app-db-subnets --db-parameter-group-name app-pg16-params"
+      ],
+      "check": {
+        "type": "rds_instance_configured",
+        "dbInstanceIdentifier": "app-orders-db",
+        "engine": "postgres",
+        "subnetGroupName": "app-db-subnets",
+        "parameterGroupName": "app-pg16-params"
+      }
+    }
+  ],
+  "solutionNotes": "Production RDS deployments separate database networking (DB subnet groups spanning at least two Availability Zones) from engine tuning (DB parameter groups matching the engine major version family). Attaching both during instance creation ensures predictable placement and configuration from boot.",
+  "solutionSteps": [
+    "Console: VPC -> Subnets (filter by orders-vpc) and copy both subnet IDs (us-east-1a and us-east-1b). CLI: aws ec2 describe-subnets --filters Name=tag:Name,Values=orders-db-a,orders-db-b --query 'Subnets[].SubnetId' --output text",
+    "Console: RDS -> Subnet groups -> Create DB subnet group named 'app-db-subnets' with both subnets. CLI: aws rds create-db-subnet-group --db-subnet-group-name app-db-subnets --db-subnet-group-description 'Orders DB subnets' --subnet-ids <subnet-a> <subnet-b>",
+    "Console: RDS -> Parameter groups -> Create parameter group with name 'app-pg16-params' and family 'postgres16'. CLI: aws rds create-db-parameter-group --db-parameter-group-name app-pg16-params --db-parameter-group-family postgres16 --description 'Orders PG16 params'",
+    "Console: RDS -> Databases -> Create database -> PostgreSQL, identifier 'app-orders-db', class db.t3.micro, storage 20 GiB, subnet group 'app-db-subnets', parameter group 'app-pg16-params'. CLI: aws rds create-db-instance --db-instance-identifier app-orders-db --engine postgres --db-instance-class db.t3.micro --allocated-storage 20 --master-username dbadmin --master-user-password LabPass1234! --db-subnet-group-name app-db-subnets --db-parameter-group-name app-pg16-params",
+    "Click Check Progress to verify all three RDS resources are configured correctly."
+  ]
+}

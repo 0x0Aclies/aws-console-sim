@@ -1,0 +1,61 @@
+{
+  "id": "15-cloudformation-s3-sqs-stack",
+  "kind": "lab",
+  "title": "Deploy an S3 + SQS Stack with CloudFormation",
+  "difficulty": "Intermediate",
+  "category": "Infrastructure as Code",
+  "estimatedMinutes": 15,
+  "services": [
+    "CloudFormation",
+    "S3",
+    "SQS"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "Provision application storage and messaging together as Infrastructure as Code using AWS CloudFormation. Deploy a stack named `app-storage-stack` containing an `AWS::S3::Bucket` named `app-artifacts-123456789012` and an `AWS::SQS::Queue` named `app-jobs-queue`.",
+  "seed": {},
+  "objectives": [
+    {
+      "id": "stack-complete",
+      "title": "Deploy CloudFormation stack app-storage-stack",
+      "description": "Create stack 'app-storage-stack' in us-east-1 and reach CREATE_COMPLETE (or UPDATE_COMPLETE).",
+      "hints": [
+        "Open CloudFormation -> Create stack.",
+        "Declare AWSTemplateFormatVersion: '2010-09-09' with Resources containing both AWS::S3::Bucket and AWS::SQS::Queue."
+      ],
+      "check": {
+        "type": "cfn_stack_complete",
+        "stackName": "app-storage-stack"
+      }
+    },
+    {
+      "id": "artifact-bucket-created",
+      "title": "Provision S3 bucket app-artifacts-123456789012",
+      "description": "Ensure bucket 'app-artifacts-123456789012' exists via CloudFormation.",
+      "hints": [
+        "Set BucketName: app-artifacts-123456789012 on the AWS::S3::Bucket resource."
+      ],
+      "check": {
+        "type": "s3_bucket_exists",
+        "bucket": "app-artifacts-123456789012"
+      }
+    },
+    {
+      "id": "jobs-queue-created",
+      "title": "Provision SQS queue app-jobs-queue",
+      "description": "Ensure queue 'app-jobs-queue' exists via CloudFormation.",
+      "hints": [
+        "Set QueueName: app-jobs-queue on the AWS::SQS::Queue resource."
+      ],
+      "check": {
+        "type": "sqs_queue_exists",
+        "queueName": "app-jobs-queue"
+      }
+    }
+  ],
+  "solutionNotes": "CloudFormation provisions multi-service resources declaratively and tracks their lifecycle as a single stack unit.",
+  "solutionSteps": [
+    "Create stack 'app-storage-stack' with YAML/JSON declaring AWS::S3::Bucket (BucketName: app-artifacts-123456789012) and AWS::SQS::Queue (QueueName: app-jobs-queue).",
+    "Verify the stack reaches CREATE_COMPLETE and check progress."
+  ]
+}

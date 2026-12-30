@@ -1,0 +1,71 @@
+{
+  "id": "13-eventbridge-sqs-routing",
+  "kind": "lab",
+  "title": "Route Order Events via EventBridge to SQS",
+  "difficulty": "Intermediate",
+  "category": "Application Integration",
+  "estimatedMinutes": 12,
+  "services": [
+    "EventBridge",
+    "SQS"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "An SQS queue `order-events-queue` is ready to process order confirmations. Following AWS EventBridge rule patterns, create an enabled rule `order-created-rule` on the `default` event bus that matches events with `source: [\"app.orders\"]` and `detail-type: [\"OrderCreated\"]`, then attach `order-events-queue` as its target.",
+  "seed": {
+    "sqsQueues": [
+      {
+        "QueueName": "order-events-queue",
+        "Region": "us-east-1"
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "create-order-rule",
+      "title": "Create enabled EventBridge rule matching OrderCreated events",
+      "description": "Create rule 'order-created-rule' on the default event bus in ENABLED state with event pattern matching source 'app.orders' and detail-type 'OrderCreated'.",
+      "hints": [
+        "Open EventBridge -> Create rule.",
+        "Use event pattern: {\"source\": [\"app.orders\"], \"detail-type\": [\"OrderCreated\"]}.",
+        "Ensure rule state is ENABLED."
+      ],
+      "check": {
+        "type": "eventbridge_rule_pattern",
+        "ruleName": "order-created-rule",
+        "eventBusName": "default",
+        "state": "ENABLED",
+        "patternIncludes": {
+          "source": [
+            "app.orders"
+          ],
+          "detail-type": [
+            "OrderCreated"
+          ]
+        }
+      }
+    },
+    {
+      "id": "attach-sqs-target",
+      "title": "Add order-events-queue as a target of order-created-rule",
+      "description": "Configure SQS queue arn:aws:sqs:us-east-1:123456789012:order-events-queue as a target on order-created-rule.",
+      "hints": [
+        "Select order-created-rule in EventBridge -> Event buses / Rules -> Add target.",
+        "Choose SQS queue 'order-events-queue'.",
+        "Via AWS CLI: aws events put-targets --rule order-created-rule --targets Id=1,Arn=arn:aws:sqs:us-east-1:123456789012:order-events-queue"
+      ],
+      "check": {
+        "type": "eventbridge_rule_target_sqs",
+        "ruleName": "order-created-rule",
+        "eventBusName": "default",
+        "queueName": "order-events-queue"
+      }
+    }
+  ],
+  "solutionNotes": "EventBridge rules evaluate JSON event patterns against published events on the target bus. Matching events are forwarded immediately to registered targets (including SQS queues in this simulator).",
+  "solutionSteps": [
+    "Create rule 'order-created-rule' on bus 'default' with pattern {\"source\": [\"app.orders\"], \"detail-type\": [\"OrderCreated\"]}.",
+    "Add SQS target arn:aws:sqs:us-east-1:123456789012:order-events-queue.",
+    "Optionally test by publishing a matching event via EventBridge PutEvents and inspecting order-events-queue."
+  ]
+}

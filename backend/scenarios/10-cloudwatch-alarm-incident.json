@@ -1,0 +1,50 @@
+{
+  "id": "10-cloudwatch-alarm-incident",
+  "kind": "challenge",
+  "title": "Create a Checkout Error Alarm",
+  "difficulty": "Beginner",
+  "category": "Observability",
+  "estimatedMinutes": 10,
+  "services": [
+    "CloudWatch"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "The checkout service emits logs to CloudWatch log group `/aws/app/checkout` and publishes error counts to custom metric namespace `Custom/Checkout`, metric `ErrorCount`. Currently no CloudWatch metric alarm exists, so checkout outages go unnoticed. Create a valid CloudWatch metric alarm watching `Custom/Checkout` `ErrorCount` with a threshold of at least `1`.",
+  "seed": {
+    "cwLogGroups": [
+      {
+        "LogGroupName": "/aws/app/checkout",
+        "Region": "us-east-1",
+        "RetentionInDays": 14,
+        "LogStreams": [
+          "checkout-app-01"
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "create-checkout-error-alarm",
+      "title": "Create a CloudWatch alarm for Custom/Checkout ErrorCount",
+      "description": "Configure a metric alarm watching namespace 'Custom/Checkout' and metric 'ErrorCount' with threshold >= 1, valid Period (> 0), EvaluationPeriods (>= 1), and ComparisonOperator.",
+      "hints": [
+        "Open CloudWatch -> Alarms -> Create alarm.",
+        "Set Namespace to 'Custom/Checkout', MetricName to 'ErrorCount', Statistic to 'Sum', Period to 60, EvaluationPeriods to 1, ComparisonOperator to 'GreaterThanOrEqualToThreshold', and Threshold to 1.",
+        "Via CloudShell: aws cloudwatch put-metric-alarm --alarm-name checkout-errors-high --namespace Custom/Checkout --metric-name ErrorCount --statistic Sum --period 60 --evaluation-periods 1 --threshold 1 --comparison-operator GreaterThanOrEqualToThreshold"
+      ],
+      "check": {
+        "type": "cw_alarm_exists",
+        "namespace": "Custom/Checkout",
+        "metricName": "ErrorCount",
+        "minThreshold": 1
+      }
+    }
+  ],
+  "solutionNotes": "Pairing structured application log groups with metric alarms closes the observability gap. An alarm must specify a namespace, metric name, positive period, evaluation periods, comparison operator, and meaningful threshold to detect incidents reliably.",
+  "solutionSteps": [
+    "Create a CloudWatch metric alarm targeting namespace Custom/Checkout and metric ErrorCount.",
+    "Use ComparisonOperator GreaterThanOrEqualToThreshold, Period 60, EvaluationPeriods 1, and Threshold >= 1.",
+    "Click Check Progress to verify the alarm configuration."
+  ]
+}

@@ -1,0 +1,148 @@
+{
+  "id": "02-least-privilege-iam",
+  "kind": "challenge",
+  "title": "Least-Privilege IAM Policy Fix",
+  "difficulty": "Beginner",
+  "category": "Identity & Access Management",
+  "estimatedMinutes": 12,
+  "services": [
+    "IAM",
+    "S3"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "The IAM user `invoice-worker` currently has a broad inline policy (`OverbroadS3Access`) granting `s3:*` on `*`. Tighten it to follow least privilege: allow `s3:ListBucket` on `arn:aws:s3:::finance-invoices-123456789012` and `s3:GetObject` + `s3:PutObject` ONLY on `arn:aws:s3:::finance-invoices-123456789012/uploads/*`. The worker must NOT be able to delete objects or access `secrets-vault-123456789012`.",
+  "seed": {
+    "users": [
+      {
+        "UserName": "invoice-worker",
+        "InlinePolicies": {
+          "OverbroadS3Access": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "TooBroad",
+                "Effect": "Allow",
+                "Action": "s3:*",
+                "Resource": "*"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "buckets": [
+      {
+        "Name": "finance-invoices-123456789012",
+        "Region": "us-east-1",
+        "PublicAccessBlock": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "Objects": [
+          {
+            "Key": "uploads/inv-1001.json",
+            "Content": "{\"id\": \"inv-1001\", \"amount\": 450}",
+            "ContentType": "application/json"
+          },
+          {
+            "Key": "archive/2024-summary.txt",
+            "Content": "Archived ledger\n",
+            "ContentType": "text/plain"
+          }
+        ]
+      },
+      {
+        "Name": "secrets-vault-123456789012",
+        "Region": "us-east-1",
+        "PublicAccessBlock": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "Objects": [
+          {
+            "Key": "prod-keys.txt",
+            "Content": "DO NOT EXPOSE\n",
+            "ContentType": "text/plain"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-uploads",
+      "title": "Allow ListBucket and Get/PutObject on uploads/*",
+      "description": "Ensure invoice-worker can list finance-invoices-123456789012 and read/write objects under uploads/.",
+      "hints": [
+        "Remember: s3:ListBucket requires the bucket ARN (no trailing /*), while s3:GetObject and s3:PutObject require the object ARN (/*).",
+        "Use two statements inside OverbroadS3Access: one for s3:ListBucket on arn:aws:s3:::finance-invoices-123456789012, and one for [\"s3:GetObject\", \"s3:PutObject\"] on arn:aws:s3:::finance-invoices-123456789012/uploads/*."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:ListBucket",
+          "resourceArn": "arn:aws:s3:::finance-invoices-123456789012",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::finance-invoices-123456789012/uploads/inv-1001.json",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:PutObject",
+          "resourceArn": "arn:aws:s3:::finance-invoices-123456789012/uploads/inv-1002.json",
+          "expect": "ALLOWED"
+        }
+      ]
+    },
+    {
+      "id": "deny-delete-and-other-buckets",
+      "title": "Block DeleteObject and unrelated buckets/prefixes",
+      "description": "Remove wildcard s3:* on * so invoice-worker is denied s3:DeleteObject on uploads/, denied reading archive/, and denied reading secrets-vault-123456789012.",
+      "hints": [
+        "Replace the existing inline policy OverbroadS3Access on invoice-worker completely.",
+        "Do not keep s3:* or Resource: '*' anywhere in the policy."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:DeleteObject",
+          "resourceArn": "arn:aws:s3:::finance-invoices-123456789012/uploads/inv-1001.json",
+          "expect": "IMPLICIT_DENY"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::finance-invoices-123456789012/archive/2024-summary.txt",
+          "expect": "IMPLICIT_DENY"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/invoice-worker",
+          "action": "s3:GetObject",
+          "resourceArn": "arn:aws:s3:::secrets-vault-123456789012/prod-keys.txt",
+          "expect": "IMPLICIT_DENY"
+        }
+      ]
+    }
+  ],
+  "solutionNotes": "Least-privilege IAM separates bucket-level actions (s3:ListBucket on arn:aws:s3:::bucket) from object-level actions (s3:GetObject/PutObject on arn:aws:s3:::bucket/prefix/*), eliminating wildcard grants that expose unrelated buckets or destructive DeleteObject permissions.",
+  "solutionSteps": [
+    "Open IAM -> Users -> invoice-worker -> inline policy OverbroadS3Access.",
+    "Replace the statement with two least-privilege statements: s3:ListBucket on arn:aws:s3:::finance-invoices-123456789012, and s3:GetObject + s3:PutObject on arn:aws:s3:::finance-invoices-123456789012/uploads/*.",
+    "Save and run Check Progress."
+  ]
+}

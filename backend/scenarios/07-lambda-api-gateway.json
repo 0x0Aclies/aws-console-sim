@@ -1,0 +1,102 @@
+{
+  "id": "07-lambda-api-gateway",
+  "kind": "lab",
+  "title": "Integrate Lambda with API Gateway",
+  "difficulty": "Intermediate",
+  "category": "Serverless",
+  "estimatedMinutes": 15,
+  "services": [
+    "Lambda",
+    "API Gateway",
+    "IAM"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "A Lambda function `orders-handler` and an API Gateway REST API `orders-api` with a `/orders` resource have already been provisioned, but `/orders` has no `GET` method, no Lambda integration, and no deployed `prod` stage. Wire up `GET /orders` with an `AWS_PROXY` (or `AWS`) integration targeting `orders-handler` and deploy the API to a `prod` stage.",
+  "seed": {
+    "roles": [
+      {
+        "RoleName": "OrdersLambdaExecRole",
+        "Description": "Synthetic execution role for orders-handler Lambda",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        }
+      }
+    ],
+    "lambdaFunctions": [
+      {
+        "FunctionName": "orders-handler",
+        "Region": "us-east-1",
+        "Runtime": "python3.12",
+        "Handler": "lambda_function.lambda_handler",
+        "Role": "OrdersLambdaExecRole",
+        "Description": "Returns synthetic order records for GET /orders",
+        "Code": "import json\n\ndef lambda_handler(event, context):\n    return {'statusCode': 200, 'body': json.dumps({'orders': [{'orderId': 'ord-1001', 'status': 'CONFIRMED'}]})}\n"
+      }
+    ],
+    "apiGateways": [
+      {
+        "Name": "orders-api",
+        "Description": "Orders REST API awaiting GET /orders integration and prod deployment",
+        "Region": "us-east-1",
+        "Resources": [
+          {
+            "PathPart": "orders"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "wire-get-orders-lambda",
+      "title": "Create GET /orders integrated with orders-handler Lambda",
+      "description": "Add a GET method on the /orders resource of orders-api and configure an AWS_PROXY (or AWS) integration pointing to Lambda function orders-handler.",
+      "hints": [
+        "Open API Gateway -> orders-api -> Resources -> /orders.",
+        "Create a GET method (Authorization: NONE), then set Integration type to AWS_PROXY with Integration HTTP method POST and URI arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:orders-handler/invocations.",
+        "Alternatively use aws apigateway put-method and put-integration from CloudShell."
+      ],
+      "check": {
+        "type": "apigw_method_lambda_integration",
+        "apiName": "orders-api",
+        "path": "/orders",
+        "httpMethod": "GET",
+        "functionName": "orders-handler",
+        "allowedTypes": [
+          "AWS_PROXY",
+          "AWS"
+        ]
+      }
+    },
+    {
+      "id": "deploy-prod-stage",
+      "title": "Deploy orders-api to the prod stage",
+      "description": "Create a deployment of orders-api targeting stage name 'prod'.",
+      "hints": [
+        "In API Gateway -> orders-api, click Deploy API and enter stage name 'prod'.",
+        "Via CloudShell: aws apigateway create-deployment --rest-api-id <API_ID> --stage-name prod"
+      ],
+      "check": {
+        "type": "apigw_stage_exists",
+        "apiName": "orders-api",
+        "stageName": "prod"
+      }
+    }
+  ],
+  "solutionNotes": "API Gateway REST APIs require three pieces to serve live traffic: a resource method (GET /orders), an integration (AWS_PROXY passes the full HTTP event to Lambda using POST to the invoke path), and a deployment to a named stage (prod).",
+  "solutionSteps": [
+    "Create a GET method on /orders in REST API orders-api.",
+    "Configure an AWS_PROXY (or AWS) integration targeting orders-handler's Lambda ARN.",
+    "Deploy the API to a stage named prod and verify with Check Progress."
+  ]
+}

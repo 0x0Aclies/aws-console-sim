@@ -1,0 +1,92 @@
+services:
+  moto:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.moto
+    environment:
+      MOTO_IAM_LOAD_MANAGED_POLICIES: "true"
+      AWS_ACCESS_KEY_ID: "test"
+      AWS_SECRET_ACCESS_KEY: "test"
+      AWS_DEFAULT_REGION: "us-east-1"
+      AWS_CONFIG_FILE: "/dev/null"
+      AWS_SHARED_CREDENTIALS_FILE: "/dev/null"
+    expose:
+      - "5000"
+    networks:
+      - moto_net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      MOTO_URL: "http://moto:5000"
+      MOTO_IAM_LOAD_MANAGED_POLICIES: "true"
+      SIM_DATA_DIR: "/app/data"
+      SIM_PUBLIC_ENDPOINT_URL: "http://127.0.0.1:8000"
+      AWS_ACCOUNT_ID: "123456789012"
+      AWS_DEFAULT_REGION: "us-east-1"
+      SIM_AWS_ACCESS_KEY_ID: "test"
+      SIM_AWS_SECRET_ACCESS_KEY: "test"
+      AWS_CONFIG_FILE: "/dev/null"
+      AWS_SHARED_CREDENTIALS_FILE: "/dev/null"
+    volumes:
+      - sim_data:/app/data
+    ports:
+      # Strictly bind to localhost only — never expose on 0.0.0.0
+      - "127.0.0.1:8000:8000"
+    networks:
+      - moto_net
+      - app_net
+    depends_on:
+      moto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - app_net
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  cloudshell:
+    build:
+      context: ./cloudshell
+    environment:
+      AWS_ENDPOINT_URL: "http://backend:8000"
+      AWS_ACCESS_KEY_ID: "test"
+      AWS_SECRET_ACCESS_KEY: "test"
+      AWS_DEFAULT_REGION: "us-east-1"
+      AWS_CONFIG_FILE: "/dev/null"
+      AWS_SHARED_CREDENTIALS_FILE: "/dev/null"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app_net
+    # Note: host ~/.aws is NEVER mounted and cloudshell cannot reach moto:5000 directly
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  moto_net:
+    internal: true
+  app_net:
+
+volumes:
+  sim_data:

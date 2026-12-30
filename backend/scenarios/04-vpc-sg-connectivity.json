@@ -1,0 +1,125 @@
+{
+  "id": "04-vpc-sg-connectivity",
+  "kind": "challenge",
+  "title": "Fix VPC & Security Group Connectivity",
+  "difficulty": "Intermediate",
+  "category": "Networking",
+  "estimatedMinutes": 15,
+  "services": [
+    "VPC",
+    "EC2"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "The public web server `web-prod-01` inside `lab-public-subnet` cannot receive HTTPS (443) traffic from the internet, and a security audit flagged that its security group `lab-web-sg` exposes SSH (22) to `0.0.0.0/0`! Fix the route table so `lab-public-subnet` routes `0.0.0.0/0` to the attached Internet Gateway, allow TCP 443 inbound on `lab-web-sg`, and revoke the wide-open SSH rule.",
+  "seed": {
+    "vpcs": [
+      {
+        "Name": "lab-web-vpc",
+        "Region": "us-east-1",
+        "CidrBlock": "10.20.0.0/16",
+        "CreateIgw": true,
+        "IgwName": "lab-web-igw",
+        "AttachIgw": true,
+        "Subnets": [
+          {
+            "Name": "lab-public-subnet",
+            "CidrBlock": "10.20.1.0/24",
+            "AvailabilityZone": "us-east-1a"
+          }
+        ],
+        "RouteTables": [
+          {
+            "Name": "lab-public-rtb",
+            "AssociatedSubnets": [
+              "lab-public-subnet"
+            ],
+            "Routes": []
+          }
+        ],
+        "SecurityGroups": [
+          {
+            "GroupName": "lab-web-sg",
+            "Description": "Web tier SG (misconfigured)",
+            "Ingress": [
+              {
+                "IpProtocol": "tcp",
+                "FromPort": 22,
+                "ToPort": 22,
+                "IpRanges": [
+                  {
+                    "CidrIp": "0.0.0.0/0",
+                    "Description": "Bad open SSH"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "Instances": [
+          {
+            "Name": "web-prod-01",
+            "InstanceType": "t3.micro",
+            "SubnetName": "lab-public-subnet",
+            "SecurityGroupName": "lab-web-sg"
+          }
+        ]
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "add-igw-route",
+      "title": "Add default route 0.0.0.0/0 to Internet Gateway",
+      "description": "In VPC -> Route Tables -> lab-public-rtb, add a route for destination 0.0.0.0/0 pointing to lab-web-igw.",
+      "hints": [
+        "Open VPC -> Route Tables and find lab-public-rtb associated with lab-public-subnet.",
+        "Grab the Internet Gateway ID from VPC -> Internet Gateways (lab-web-igw).",
+        "Add route: Destination 0.0.0.0/0 -> Target igw-xxxx."
+      ],
+      "check": {
+        "type": "vpc_public_route_to_igw",
+        "subnetName": "lab-public-subnet"
+      }
+    },
+    {
+      "id": "allow-https",
+      "title": "Allow inbound HTTPS (TCP 443) on lab-web-sg",
+      "description": "Add an ingress rule allowing TCP port 443 on security group lab-web-sg.",
+      "hints": [
+        "Open VPC (or EC2) -> Security Groups -> lab-web-sg.",
+        "Add inbound rule: Protocol TCP, From 443, To 443, Source 0.0.0.0/0."
+      ],
+      "check": {
+        "type": "sg_ingress_port",
+        "groupName": "lab-web-sg",
+        "protocol": "tcp",
+        "port": 443,
+        "expectAllowed": true
+      }
+    },
+    {
+      "id": "remove-open-ssh",
+      "title": "Remove world-open SSH (TCP 22 from 0.0.0.0/0)",
+      "description": "Revoke the insecure 0.0.0.0/0 ingress rule on port 22 from lab-web-sg.",
+      "hints": [
+        "Delete the ingress rule with Protocol tcp, Port 22, CIDR 0.0.0.0/0 on lab-web-sg.",
+        "If SSH is needed, restrict it to a bastion SG or narrow corporate CIDR (not 0.0.0.0/0)."
+      ],
+      "check": {
+        "type": "sg_ingress_port",
+        "groupName": "lab-web-sg",
+        "protocol": "tcp",
+        "port": 22,
+        "expectAllowed": false,
+        "forbidCidr0": true
+      }
+    }
+  ],
+  "solutionNotes": "Making an EC2 subnet publicly reachable requires both an attached Internet Gateway AND an explicit 0.0.0.0/0 route in the subnet's route table. Security groups should permit only required application ports (443) and never expose administrative ports (22) to 0.0.0.0/0.",
+  "solutionSteps": [
+    "Add route 0.0.0.0/0 -> lab-web-igw on route table lab-public-rtb.",
+    "Add inbound rule TCP/443 from 0.0.0.0/0 on lab-web-sg.",
+    "Delete inbound rule TCP/22 from 0.0.0.0/0 on lab-web-sg."
+  ]
+}

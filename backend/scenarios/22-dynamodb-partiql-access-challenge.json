@@ -1,0 +1,139 @@
+{
+  "id": "22-dynamodb-partiql-access-challenge",
+  "kind": "challenge",
+  "title": "Fix Blocked DynamoDB PartiQL Read Access Under Least Privilege",
+  "difficulty": "Advanced",
+  "category": "IAM & Databases",
+  "estimatedMinutes": 20,
+  "services": ["DynamoDB", "IAM"],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "BI user `analytics-reader` needs to run read-only PartiQL queries (`dynamodb:PartiQLSelect`) against `orders-prod`, but queries fail with `AccessDenied`. A legacy guardrail policy is blocking `dynamodb:PartiQL*` actions. Restore `dynamodb:PartiQLSelect` on `orders-prod` ONLY — while keeping `dynamodb:PartiQLDelete` on `orders-prod` AND `dynamodb:PartiQLSelect` on `secrets-table` strictly DENIED.",
+  "seed": {
+    "users": [
+      {
+        "UserName": "analytics-reader",
+        "InlinePolicies": {
+          "OrdersPartiQLRead": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "AllowOrdersSelect",
+                "Effect": "Allow",
+                "Action": "dynamodb:PartiQLSelect",
+                "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod"
+              }
+            ]
+          },
+          "LegacyPartiQLGuardrail": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "DenyAllPartiQL",
+                "Effect": "Deny",
+                "Action": "dynamodb:PartiQL*",
+                "Resource": "*"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "dynamoTables": [
+      {
+        "TableName": "orders-prod",
+        "Region": "us-east-1",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "orderId",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "orderId",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST"
+      },
+      {
+        "TableName": "secrets-table",
+        "Region": "us-east-1",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "secretId",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "secretId",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST"
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-partiql-select-orders",
+      "title": "Allow analytics-reader dynamodb:PartiQLSelect on orders-prod",
+      "description": "Ensure dynamodb:PartiQLSelect on arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod evaluates to ALLOWED.",
+      "hints": [
+        "Run the IAM Policy Simulator as analytics-reader for dynamodb:PartiQLSelect on arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod.",
+        "Notice 'OrdersPartiQLRead' already allows it, but 'LegacyPartiQLGuardrail' explicitly denies dynamodb:PartiQL* on '*'.",
+        "Narrow 'LegacyPartiQLGuardrail' so it denies mutating PartiQL actions (e.g., dynamodb:PartiQLDelete, dynamodb:PartiQLInsert, dynamodb:PartiQLUpdate) and denies dynamodb:PartiQL* on secrets-table, rather than denying PartiQLSelect on orders-prod."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/analytics-reader",
+        "action": "dynamodb:PartiQLSelect",
+        "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod",
+        "expect": "ALLOWED"
+      }
+    },
+    {
+      "id": "deny-partiql-delete-orders",
+      "title": "Keep dynamodb:PartiQLDelete on orders-prod denied",
+      "description": "Ensure analytics-reader CANNOT execute dynamodb:PartiQLDelete on table orders-prod.",
+      "hints": [
+        "Do NOT grant dynamodb:* or dynamodb:PartiQL* on orders-prod.",
+        "Keep an explicit Deny (or no Allow) for dynamodb:PartiQLDelete on arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod.",
+        "Verify with IAM Policy Simulator that dynamodb:PartiQLDelete on orders-prod returns EXPLICIT_DENY or IMPLICIT_DENY."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/analytics-reader",
+        "action": "dynamodb:PartiQLDelete",
+        "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod",
+        "expectIn": ["IMPLICIT_DENY", "EXPLICIT_DENY"]
+      }
+    },
+    {
+      "id": "deny-partiql-select-secrets",
+      "title": "Keep dynamodb:PartiQLSelect on secrets-table denied",
+      "description": "Ensure analytics-reader CANNOT query secrets-table with dynamodb:PartiQLSelect.",
+      "hints": [
+        "Ensure OrdersPartiQLRead stays scoped strictly to arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod.",
+        "Keep an explicit Deny statement in LegacyPartiQLGuardrail blocking dynamodb:PartiQL* on arn:aws:dynamodb:us-east-1:123456789012:table/secrets-table.",
+        "Verify in the IAM Policy Simulator that dynamodb:PartiQLSelect on secrets-table is denied."
+      ],
+      "check": {
+        "type": "iam_access",
+        "principalArn": "arn:aws:iam::123456789012:user/analytics-reader",
+        "action": "dynamodb:PartiQLSelect",
+        "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/secrets-table",
+        "expectIn": ["IMPLICIT_DENY", "EXPLICIT_DENY"]
+      }
+    }
+  ],
+  "solutionNotes": "Overly broad explicit Deny statements (dynamodb:PartiQL* on '*') silently override scoped Allow statements. Replacing the blanket Deny with targeted guardrails for write actions and sensitive tables (secrets-table) restores least-privilege PartiQL analytics on orders-prod.",
+  "solutionSteps": [
+    "Open IAM -> Users -> analytics-reader -> LegacyPartiQLGuardrail.",
+    "Update it to explicitly Deny ['dynamodb:PartiQLInsert', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete'] on '*' AND Deny 'dynamodb:PartiQL*' on 'arn:aws:dynamodb:us-east-1:123456789012:table/secrets-table'.",
+    "Keep OrdersPartiQLRead scoped strictly to dynamodb:PartiQLSelect on arn:aws:dynamodb:us-east-1:123456789012:table/orders-prod.",
+    "Verify all three checks pass in Check Progress."
+  ]
+}

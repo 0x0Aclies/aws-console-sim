@@ -1,0 +1,129 @@
+{
+  "id": "08-dynamodb-least-privilege",
+  "kind": "challenge",
+  "title": "Scope DynamoDB IAM Least Privilege",
+  "difficulty": "Intermediate",
+  "category": "IAM & Databases",
+  "estimatedMinutes": 15,
+  "services": [
+    "DynamoDB",
+    "IAM"
+  ],
+  "region": "us-east-1",
+  "activePrincipal": "arn:aws:iam::123456789012:root",
+  "briefing": "IAM user `orders-svc` currently has an overly broad inline policy (`OverbroadDynamoAccess`) granting `dynamodb:*` on `*`. Replace it with a least-privilege policy allowing ONLY `dynamodb:Query` and `dynamodb:PutItem` on table `app-orders` (`arn:aws:dynamodb:us-east-1:123456789012:table/app-orders`). Ensure `dynamodb:DeleteTable` and access to other tables are denied.",
+  "seed": {
+    "dynamoTables": [
+      {
+        "TableName": "app-orders",
+        "Region": "us-east-1",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "orderId",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "orderId",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "Items": [
+          {
+            "orderId": {
+              "S": "ord-1001"
+            },
+            "status": {
+              "S": "PAID"
+            }
+          }
+        ]
+      }
+    ],
+    "users": [
+      {
+        "UserName": "orders-svc",
+        "InlinePolicies": {
+          "OverbroadDynamoAccess": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "FullDynamoWildcard",
+                "Effect": "Allow",
+                "Action": "dynamodb:*",
+                "Resource": "*"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "objectives": [
+    {
+      "id": "allow-query-and-putitem",
+      "title": "Allow dynamodb:Query and dynamodb:PutItem on app-orders",
+      "description": "Ensure orders-svc can call both dynamodb:Query and dynamodb:PutItem on arn:aws:dynamodb:us-east-1:123456789012:table/app-orders.",
+      "hints": [
+        "Open IAM -> Users -> orders-svc -> Inline policy OverbroadDynamoAccess.",
+        "Specify Action: [\"dynamodb:Query\", \"dynamodb:PutItem\"] and Resource: \"arn:aws:dynamodb:us-east-1:123456789012:table/app-orders\"."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/orders-svc",
+          "action": "dynamodb:Query",
+          "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/app-orders",
+          "expect": "ALLOWED"
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/orders-svc",
+          "action": "dynamodb:PutItem",
+          "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/app-orders",
+          "expect": "ALLOWED"
+        }
+      ]
+    },
+    {
+      "id": "deny-delete-and-other-tables",
+      "title": "Remove destructive permissions and wildcard resource access",
+      "description": "Ensure orders-svc is denied dynamodb:DeleteTable on app-orders and denied dynamodb:Query on any other table.",
+      "hints": [
+        "Remove dynamodb:* and Resource: '*'.",
+        "Verify in IAM Policy Simulator that dynamodb:DeleteTable on app-orders and dynamodb:Query on table/other-orders both return IMPLICIT_DENY."
+      ],
+      "checks": [
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/orders-svc",
+          "action": "dynamodb:DeleteTable",
+          "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/app-orders",
+          "expectIn": [
+            "IMPLICIT_DENY",
+            "EXPLICIT_DENY"
+          ]
+        },
+        {
+          "type": "iam_access",
+          "principalArn": "arn:aws:iam::123456789012:user/orders-svc",
+          "action": "dynamodb:Query",
+          "resourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/other-orders",
+          "expectIn": [
+            "IMPLICIT_DENY",
+            "EXPLICIT_DENY"
+          ]
+        }
+      ]
+    }
+  ],
+  "solutionNotes": "Application service identities should never hold dynamodb:* on '*'. Scoping to exact actions (Query, PutItem) and the exact table ARN prevents accidental table deletion and limits blast radius across other tables in the account.",
+  "solutionSteps": [
+    "Edit IAM user orders-svc inline policy OverbroadDynamoAccess.",
+    "Restrict Action to [\"dynamodb:Query\", \"dynamodb:PutItem\"].",
+    "Restrict Resource to \"arn:aws:dynamodb:us-east-1:123456789012:table/app-orders\".",
+    "Run Check Progress to verify allowed and denied assertions."
+  ]
+}
