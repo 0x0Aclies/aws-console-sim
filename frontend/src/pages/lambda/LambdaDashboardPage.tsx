@@ -20,6 +20,7 @@ import type {
   LambdaRuntimeCount,
 } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { RuntimeLogo } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import {
@@ -252,7 +253,12 @@ export default function LambdaDashboardPage() {
                   {
                     id: 'runtime',
                     header: 'Runtime',
-                    cell: (item) => <code>{item.runtime}</code>,
+                    cell: (item) => (
+                      <span className="sim-logo-inline">
+                        <RuntimeLogo runtime={item.runtime} size={18} />
+                        <code>{item.runtime}</code>
+                      </span>
+                    ),
                   },
                   {
                     id: 'count',

@@ -128,7 +128,7 @@ export default function CloudWatchOverviewPage() {
               <Button
                 variant="primary"
                 wrapText={false}
-                onClick={() => navigate('/cloudwatch/dashboards?action=create')}
+                onClick={() => navigate('/cloudwatch/dashboards/create')}
               >
                 Create dashboard
               </Button>
@@ -291,7 +291,7 @@ export default function CloudWatchOverviewPage() {
                 <Button
                   variant="primary"
                   wrapText={false}
-                  onClick={() => navigate('/cloudwatch/dashboards?action=create')}
+                  onClick={() => navigate('/cloudwatch/dashboards/create')}
                 >
                   Create dashboard
                 </Button>

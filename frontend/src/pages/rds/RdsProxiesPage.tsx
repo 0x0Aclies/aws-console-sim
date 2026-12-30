@@ -27,6 +27,7 @@ import type {
   SubnetItem,
 } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { DbEngineLogo } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import { getErrorMessage, isForbidden, rdsStatusType } from './rdsUtils';
@@ -37,21 +38,25 @@ const ENGINE_FAMILY_CARDS: {
   value: ProxyEngineFamily;
   title: string;
   description: string;
+  engines: string[];
 }[] = [
   {
     value: 'MYSQL',
     title: 'MariaDB and MySQL',
     description: 'Compatible with Aurora MySQL, RDS MySQL, and MariaDB DB instances.',
+    engines: ['mysql', 'mariadb'],
   },
   {
     value: 'POSTGRESQL',
     title: 'PostgreSQL',
     description: 'Compatible with Aurora PostgreSQL and RDS PostgreSQL DB instances.',
+    engines: ['postgres'],
   },
   {
     value: 'SQLSERVER',
     title: 'SQL Server',
     description: 'Compatible with Amazon RDS for Microsoft SQL Server.',
+    engines: ['sqlserver'],
   },
 ];
 
@@ -459,6 +464,11 @@ export default function RdsProxiesPage({ mode = 'list' }: RdsProxiesPageProps) {
                           >
                             <span className="sim-rds-engine-card-head">
                               <span className="sim-rds-engine-radio" aria-hidden="true" />
+                              <span className="sim-logo-inline">
+                                {card.engines.map((eng) => (
+                                  <DbEngineLogo key={eng} engineId={eng} size={22} />
+                                ))}
+                              </span>
                               <span>{card.title}</span>
                             </span>
                             <span className="sim-rds-engine-card-desc">{card.description}</span>

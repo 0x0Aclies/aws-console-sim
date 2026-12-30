@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { AccessDeniedDetail, LambdaFunctionSummary } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { RuntimeLogo } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import { formatTimestamp, getErrorMessage, isAccessDeniedError } from './lambdaUtils';
@@ -230,7 +231,19 @@ export default function LambdaFunctionsPage() {
             },
             { id: 'desc', header: 'Description', cell: (f) => f.description || '-' },
             { id: 'pkg', header: 'Package type', cell: (f) => f.packageType || 'Zip' },
-            { id: 'runtime', header: 'Runtime', cell: (f) => f.runtime || '-' },
+            {
+              id: 'runtime',
+              header: 'Runtime',
+              cell: (f) =>
+                f.runtime ? (
+                  <span className="sim-logo-inline">
+                    <RuntimeLogo runtime={f.runtime} size={18} />
+                    <span>{f.runtime}</span>
+                  </span>
+                ) : (
+                  '-'
+                ),
+            },
             {
               id: 'arch',
               header: 'Architecture',

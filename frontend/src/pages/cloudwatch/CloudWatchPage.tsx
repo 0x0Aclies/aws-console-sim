@@ -231,10 +231,6 @@ export default function CloudWatchPage() {
   // Log groups state
   const [lgFilter, setLgFilter] = useState('');
   const [selLogGroups, setSelLogGroups] = useState<CwLogGroup[]>([]);
-  const [createLgOpen, setCreateLgOpen] = useState(false);
-  const [createLgBusy, setCreateLgBusy] = useState(false);
-  const [newLgName, setNewLgName] = useState('/aws/app/service');
-  const [newLgRetention, setNewLgRetention] = useState('30');
   const [deleteLgOpen, setDeleteLgOpen] = useState(false);
   const [deleteLgBusy, setDeleteLgBusy] = useState(false);
   const [retentionModalOpen, setRetentionModalOpen] = useState(false);
@@ -292,17 +288,6 @@ export default function CloudWatchPage() {
     'ALL' | 'OK' | 'ALARM' | 'INSUFFICIENT_DATA'
   >('ALL');
   const [selAlarms, setSelAlarms] = useState<CwAlarm[]>([]);
-  const [createAlarmOpen, setCreateAlarmOpen] = useState(false);
-  const [createAlarmBusy, setCreateAlarmBusy] = useState(false);
-  const [newAlarmName, setNewAlarmName] = useState('');
-  const [newAlarmNamespace, setNewAlarmNamespace] = useState('Custom/App');
-  const [newAlarmMetric, setNewAlarmMetric] = useState('ErrorCount');
-  const [newAlarmStat, setNewAlarmStat] = useState('Average');
-  const [newAlarmOp, setNewAlarmOp] = useState('GreaterThanThreshold');
-  const [newAlarmThreshold, setNewAlarmThreshold] = useState('1');
-  const [newAlarmPeriod, setNewAlarmPeriod] = useState('60');
-  const [newAlarmEvalPeriods, setNewAlarmEvalPeriods] = useState('1');
-  const [newAlarmDesc, setNewAlarmDesc] = useState('');
   const [setStateOpen, setSetStateOpen] = useState(false);
   const [targetAlarmState, setTargetAlarmState] = useState<'OK' | 'ALARM' | 'INSUFFICIENT_DATA'>(
     'ALARM'
@@ -379,7 +364,6 @@ export default function CloudWatchPage() {
     setAuxLoading(false);
     setFilterLoading(false);
     setAlarmTagsLoading(false);
-    setCreateLgBusy(false);
     setDeleteLgBusy(false);
     setRetentionSaving(false);
     setCreateStreamBusy(false);
@@ -388,14 +372,12 @@ export default function CloudWatchPage() {
     setMfSaving(false);
     setDeleteMfBusy(false);
     setLgTagsSaving(false);
-    setCreateAlarmBusy(false);
     setStateSaving(false);
     setDeleteAlarmBusy(false);
     setAlarmTagsSaving(false);
     setPutMetricBusy(false);
     setModalError(null);
     setDenied(null);
-    setCreateLgOpen(false);
     setDeleteLgOpen(false);
     setRetentionModalOpen(false);
     setCreateStreamOpen(false);
@@ -403,7 +385,6 @@ export default function CloudWatchPage() {
     setPutEventsOpen(false);
     setCreateMfOpen(false);
     setDeleteMfTarget(null);
-    setCreateAlarmOpen(false);
     setSetStateOpen(false);
     setDeleteAlarmOpen(false);
     setAlarmTagsOpen(false);
@@ -1012,35 +993,6 @@ export default function CloudWatchPage() {
   // Client-side validation state for modals & tags
   const lgTagsValidation = useMemo(() => validateEditableTags(lgTags), [lgTags]);
   const alarmTagsValidation = useMemo(() => validateEditableTags(alarmTags), [alarmTags]);
-
-  const alarmThresholdNum = Number(newAlarmThreshold);
-  const alarmThresholdError =
-    newAlarmThreshold.trim() === '' || !Number.isFinite(alarmThresholdNum)
-      ? 'Threshold must be a finite number.'
-      : null;
-  const alarmPeriodNum = Number(newAlarmPeriod);
-  const alarmPeriodError =
-    newAlarmPeriod.trim() === '' ||
-    !Number.isFinite(alarmPeriodNum) ||
-    !Number.isInteger(alarmPeriodNum) ||
-    alarmPeriodNum < 60
-      ? 'Period must be an integer of at least 60 seconds.'
-      : null;
-  const alarmEvalNum = Number(newAlarmEvalPeriods);
-  const alarmEvalError =
-    newAlarmEvalPeriods.trim() === '' ||
-    !Number.isFinite(alarmEvalNum) ||
-    !Number.isInteger(alarmEvalNum) ||
-    alarmEvalNum < 1
-      ? 'Evaluation periods must be an integer of at least 1.'
-      : null;
-  const createAlarmInvalid =
-    !newAlarmName.trim() ||
-    !newAlarmNamespace.trim() ||
-    !newAlarmMetric.trim() ||
-    Boolean(alarmThresholdError) ||
-    Boolean(alarmPeriodError) ||
-    Boolean(alarmEvalError);
 
   const alarmReasonTrimmed = targetAlarmReason.trim();
   const alarmReasonError =

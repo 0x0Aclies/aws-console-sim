@@ -967,7 +967,6 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     if (p.startsWith('/billing')) {
       return [
         { type: 'link', text: 'Home', href: '/billing' },
-        { type: 'link', text: 'Dashboards', href: '/billing/dashboards' },
         {
           type: 'section',
           text: 'Billing and Payments',
@@ -980,42 +979,12 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
         {
           type: 'section',
           text: 'Cost and Usage Analysis',
-          items: [
-            { type: 'link', text: 'Cost Explorer', href: '/billing/cost-explorer' },
-            {
-              type: 'link',
-              text: 'Cost Anomaly Detection',
-              href: '/billing/anomaly-detection',
-            },
-            { type: 'link', text: 'Data Exports', href: '/billing/data-exports' },
-          ],
+          items: [{ type: 'link', text: 'Cost Explorer', href: '/billing/cost-explorer' }],
         },
         {
           type: 'section',
           text: 'Cost Organization',
-          items: [
-            { type: 'link', text: 'Budgets', href: '/billing/budgets' },
-            {
-              type: 'link',
-              text: 'Cost Allocation Tags',
-              href: '/billing/cost-allocation-tags',
-            },
-            { type: 'link', text: 'Cost Categories', href: '/billing/cost-categories' },
-          ],
-        },
-        {
-          type: 'section',
-          text: 'Savings and Commitments',
-          items: [
-            {
-              type: 'link',
-              text: 'Cost Optimization Hub',
-              href: '/billing/cost-optimization-hub',
-            },
-            { type: 'link', text: 'Savings Plans', href: '/billing/savings-plans' },
-            { type: 'link', text: 'Reservations', href: '/billing/reservations' },
-            { type: 'link', text: 'Pricing Calculator', href: '/billing/pricing-calculator' },
-          ],
+          items: [{ type: 'link', text: 'Budgets', href: '/billing/budgets' }],
         },
         {
           type: 'section',

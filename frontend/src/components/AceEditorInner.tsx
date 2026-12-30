@@ -66,7 +66,20 @@ export default function AceEditorInner({
       }
     });
     editorRef.current = editor;
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        editor.resize();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
     return () => {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
       editor.destroy();
       editorRef.current = null;
     };

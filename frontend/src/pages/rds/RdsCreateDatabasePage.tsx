@@ -26,6 +26,7 @@ import type {
   SecurityGroupItem,
 } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { DbEngineLogo } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import RdsTagEditor from './RdsTagEditor';
@@ -71,7 +72,12 @@ const ENGINE_META: Record<RdsEngine, EngineMeta> = {
 
 const ENGINE_TILES = (Object.values(ENGINE_META) as EngineMeta[]).map((meta) => ({
   value: meta.value,
-  label: meta.label,
+  label: (
+    <span className="sim-logo-inline">
+      <DbEngineLogo engineId={meta.value} size={28} />
+      <span>{meta.label}</span>
+    </span>
+  ),
   description: meta.description,
 }));
 

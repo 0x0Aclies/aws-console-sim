@@ -27,6 +27,7 @@ import type {
   LambdaFunctionSummary,
 } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { RuntimeLogo } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import {
@@ -185,6 +186,25 @@ export default function LambdaCreateFunctionWizard() {
         bp.description.toLowerCase().includes(q)
     );
   }, [blueprints, bpFilter]);
+
+  const runtimeOptions = useMemo(
+    () =>
+      LAMBDA_RUNTIMES.map((r) => ({
+        ...r,
+        iconSvg: <RuntimeLogo runtime={r.value} size={16} />,
+      })),
+    []
+  );
+
+  const selectedRuntimeOption = useMemo(
+    () =>
+      runtimeOptions.find((r) => r.value === runtime) || {
+        label: runtime,
+        value: runtime,
+        iconSvg: <RuntimeLogo runtime={runtime} size={16} />,
+      },
+    [runtimeOptions, runtime]
+  );
 
   const roleOptions = useMemo(
     () =>
@@ -462,8 +482,13 @@ export default function LambdaCreateFunctionWizard() {
                     {
                       id: 'runtime',
                       header: 'Runtime',
-                      width: 120,
-                      cell: (bp) => <code>{bp.runtime}</code>,
+                      width: 145,
+                      cell: (bp) => (
+                        <span className="sim-logo-inline">
+                          <RuntimeLogo runtime={bp.runtime} size={18} />
+                          <code>{bp.runtime}</code>
+                        </span>
+                      ),
                     },
                     {
                       id: 'handler',
@@ -531,16 +556,11 @@ export default function LambdaCreateFunctionWizard() {
                       description="Choose the language runtime for your function."
                     >
                       <Select
-                        selectedOption={
-                          LAMBDA_RUNTIMES.find((r) => r.value === runtime) || {
-                            label: runtime,
-                            value: runtime,
-                          }
-                        }
+                        selectedOption={selectedRuntimeOption}
                         onChange={({ detail }) =>
                           handleRuntimeChange(detail.selectedOption.value || 'python3.12')
                         }
-                        options={LAMBDA_RUNTIMES}
+                        options={runtimeOptions}
                       />
                     </FormField>
 

@@ -104,6 +104,7 @@ import CloudWatchCreateAlarmWizard from './pages/cloudwatch/CloudWatchCreateAlar
 import CloudWatchCreateLogGroupPage from './pages/cloudwatch/CloudWatchCreateLogGroupPage';
 import CloudWatchOverviewPage from './pages/cloudwatch/CloudWatchOverviewPage';
 import CloudWatchDashboardsPage from './pages/cloudwatch/CloudWatchDashboardsPage';
+import CloudWatchDashboardEditorPage from './pages/cloudwatch/CloudWatchDashboardEditorPage';
 import CloudWatchLogsInsightsPage from './pages/cloudwatch/CloudWatchLogsInsightsPage';
 import SecretsManagerPage from './pages/secretsmanager/SecretsManagerPage';
 import SecretCreateWizard from './pages/secretsmanager/SecretCreateWizard';
@@ -267,6 +268,8 @@ export default function App() {
         <Route path="/cloudwatch" element={<CloudWatchOverviewPage />} />
         <Route path="/cloudwatch/overview" element={<CloudWatchOverviewPage />} />
         <Route path="/cloudwatch/dashboards" element={<CloudWatchDashboardsPage />} />
+        <Route path="/cloudwatch/dashboards/create" element={<CloudWatchDashboardEditorPage />} />
+        <Route path="/cloudwatch/dashboards/:name" element={<CloudWatchDashboardEditorPage />} />
         <Route path="/cloudwatch/logs" element={<CloudWatchPage />} />
         <Route path="/cloudwatch/logs/create" element={<CloudWatchCreateLogGroupPage />} />
         <Route path="/cloudwatch/logs/insights" element={<CloudWatchLogsInsightsPage />} />

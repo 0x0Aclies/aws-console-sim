@@ -1,5 +1,15 @@
 import { ApiError } from '../../api/client';
-import type { CwDashboardBody, CwDashboardWidget, CwTagItem } from '../../api/types';
+import type {
+  CwDashboardBody,
+  CwDashboardDetail,
+  CwDashboardWidget,
+  CwTagItem,
+} from '../../api/types';
+
+export const DASHBOARD_NAME_RE = /^[a-zA-Z0-9_-]{1,255}$/;
+export const MAX_DASHBOARD_BYTES = 256 * 1024;
+export const DASHBOARD_NAME_CONSTRAINT_TEXT =
+  '1–255 characters: letters, numbers, hyphens (-), and underscores (_). No spaces or dots.';
 
 export interface TimeRangeOption {
   id: string;
@@ -40,51 +50,174 @@ export const RETENTION_OPTIONS = [
   { label: '3653 days (10 years)', value: '3653' },
 ];
 
-export const SAMPLE_DASHBOARD_BODY: CwDashboardBody = {
-  widgets: [
-    {
-      type: 'metric',
-      x: 0,
-      y: 0,
-      width: 12,
-      height: 6,
-      properties: {
-        title: 'API Request Latency & Errors',
-        region: 'us-east-1',
-        stat: 'Average',
-        period: 60,
-        metrics: [
-          ['Custom/App', 'RequestLatency'],
-          ['.', 'ErrorCount', { stat: 'Sum' }],
-        ],
+export function buildSampleDashboardBody(region: string): CwDashboardBody {
+  return {
+    widgets: [
+      {
+        type: 'metric',
+        x: 0,
+        y: 0,
+        width: 12,
+        height: 6,
+        properties: {
+          title: 'API Request Latency & Errors',
+          view: 'timeSeries',
+          region,
+          stat: 'Average',
+          period: 60,
+          metrics: [
+            ['Custom/App', 'RequestLatency'],
+            ['.', 'ErrorCount', { stat: 'Sum' }],
+          ],
+        },
       },
-    },
-    {
-      type: 'log',
-      x: 12,
-      y: 0,
-      width: 12,
-      height: 6,
-      properties: {
-        title: 'Recent Error Logs',
-        region: 'us-east-1',
-        query:
-          "fields @timestamp, @message | filter @message like /ERROR/ | sort @timestamp desc | limit 20",
+      {
+        type: 'log',
+        x: 12,
+        y: 0,
+        width: 12,
+        height: 6,
+        properties: {
+          title: 'Recent Error Logs',
+          region,
+          query:
+            'fields @timestamp, @message | filter @message like /ERROR/ | sort @timestamp desc | limit 20',
+        },
       },
-    },
-    {
-      type: 'text',
-      x: 0,
-      y: 6,
-      width: 24,
-      height: 3,
-      properties: {
-        markdown:
-          '## Operational Runbook\nVerify active alarms, inspect Logs Insights error spikes, and validate upstream health.',
+      {
+        type: 'metric',
+        x: 0,
+        y: 6,
+        width: 6,
+        height: 3,
+        properties: {
+          title: 'Error Count (KPI)',
+          view: 'singleValue',
+          region,
+          stat: 'Sum',
+          period: 300,
+          metrics: [['Custom/App', 'ErrorCount']],
+        },
       },
-    },
-  ],
-};
+      {
+        type: 'text',
+        x: 6,
+        y: 6,
+        width: 18,
+        height: 3,
+        properties: {
+          title: 'Operational Runbook',
+          markdown:
+            '## Operational Runbook\nVerify active alarms, inspect Logs Insights error spikes, and validate upstream health.',
+        },
+      },
+    ],
+  };
+}
+
+export const SAMPLE_DASHBOARD_BODY: CwDashboardBody = buildSampleDashboardBody('us-east-1');
+
+export function isForbiddenError(err: unknown): boolean {
+  return (
+    (isAccessDeniedError(err) && Boolean(err.denied)) ||
+    (err instanceof ApiError && err.status === 403)
+  );
+}
+
+export function extractRawDashboardBody(detail: CwDashboardDetail): string {
+  if (typeof detail.rawBody === 'string' && detail.rawBody.trim()) {
+    try {
+      return JSON.stringify(JSON.parse(detail.rawBody), null, 2);
+    } catch {
+      return detail.rawBody;
+    }
+  }
+  if (typeof detail.dashboardBody === 'string') {
+    try {
+      return JSON.stringify(JSON.parse(detail.dashboardBody), null, 2);
+    } catch {
+      return detail.dashboardBody;
+    }
+  }
+  if (detail.dashboardBody && typeof detail.dashboardBody === 'object') {
+    return JSON.stringify(detail.dashboardBody, null, 2);
+  }
+  return JSON.stringify({ widgets: [] }, null, 2);
+}
+
+export function getWidgetTitle(widget: CwDashboardWidget, idx: number): string {
+  const props = widget.properties;
+  if (props && typeof props.title === 'string' && props.title.trim()) {
+    return props.title.trim();
+  }
+  return `Widget ${idx + 1}`;
+}
+
+export function getWidgetSubtitle(widget: CwDashboardWidget): string {
+  const props = widget.properties;
+  if (!props) return 'No properties configured';
+  if (widget.type === 'metric' && Array.isArray(props.metrics)) {
+    const view = props.view === 'singleValue' ? 'Number / KPI' : 'Line chart';
+    return `${view} · ${props.metrics.length} metric expression(s)`;
+  }
+  if (widget.type === 'log' && typeof props.query === 'string') {
+    return props.query.length > 72 ? `${props.query.slice(0, 72)}...` : props.query;
+  }
+  if (widget.type === 'text' && typeof props.markdown === 'string') {
+    const firstLine = props.markdown.split('\n')[0] || '';
+    return firstLine.length > 72 ? `${firstLine.slice(0, 72)}...` : firstLine;
+  }
+  if (typeof props.region === 'string') {
+    return `Region: ${props.region}`;
+  }
+  return 'Custom widget configuration';
+}
+
+export function autoLayoutDashboardWidgets(widgets: CwDashboardWidget[]): CwDashboardWidget[] {
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowHeight = 0;
+
+  return widgets.map((widget) => {
+    const isNumber = widget.type === 'metric' && widget.properties?.view === 'singleValue';
+    const isText = widget.type === 'text';
+    const defaultWidth = isText ? 24 : isNumber ? 6 : 12;
+    const defaultHeight = isText || isNumber ? 3 : 6;
+
+    const rawWidth =
+      typeof widget.width === 'number' && Number.isFinite(widget.width)
+        ? Math.min(24, Math.max(1, Math.round(widget.width)))
+        : defaultWidth;
+    const rawHeight =
+      typeof widget.height === 'number' && Number.isFinite(widget.height)
+        ? Math.min(1000, Math.max(1, Math.round(widget.height)))
+        : defaultHeight;
+
+    if (cursorX + rawWidth > 24) {
+      cursorX = 0;
+      cursorY += rowHeight;
+      rowHeight = 0;
+    }
+
+    const positioned: CwDashboardWidget = {
+      ...widget,
+      x: cursorX,
+      y: cursorY,
+      width: rawWidth,
+      height: rawHeight,
+    };
+
+    cursorX += rawWidth;
+    rowHeight = Math.max(rowHeight, rawHeight);
+    if (cursorX >= 24) {
+      cursorX = 0;
+      cursorY += rowHeight;
+      rowHeight = 0;
+    }
+
+    return positioned;
+  });
+}
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '0 B';

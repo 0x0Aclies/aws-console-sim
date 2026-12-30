@@ -2632,17 +2632,17 @@ body.awsui-dark-mode .sim-radio-card.is-selected {
 
 .sim-os-card-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1260px) {
   .sim-os-card-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .sim-os-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2653,16 +2653,18 @@ body.awsui-dark-mode .sim-radio-card.is-selected {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 12px 8px;
-  border: 1px solid var(--sim-border-strong);
+  gap: 10px;
+  min-height: 108px;
+  padding: 16px 8px 14px;
+  border: 1.5px solid var(--sim-border-strong);
   border-radius: 8px;
   background: var(--sim-surface-subtle);
   color: var(--sim-text-primary);
   cursor: pointer;
   text-align: center;
   font: inherit;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  min-width: 0;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .sim-os-card:hover:not(:disabled) {
@@ -2671,44 +2673,50 @@ body.awsui-dark-mode .sim-radio-card.is-selected {
 }
 
 .sim-os-card.is-selected {
-  border-color: var(--sim-text-link);
-  background: rgba(9, 114, 211, 0.09);
-  box-shadow: 0 0 0 1px var(--sim-text-link);
+  border-color: #0972d3;
+  background: rgba(9, 114, 211, 0.08);
+  box-shadow: 0 0 0 1px #0972d3;
 }
 
 body.awsui-dark-mode .sim-os-card.is-selected {
-  background: rgba(94, 168, 255, 0.13);
+  border-color: #42b4ff;
+  background: rgba(66, 180, 255, 0.12);
+  box-shadow: 0 0 0 1px #42b4ff;
 }
 
 .sim-os-card:disabled {
-  opacity: 0.52;
+  opacity: 0.48;
   cursor: not-allowed;
+}
+
+.sim-os-card-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
 }
 
 .sim-os-card-label {
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
-.sim-os-card-badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--sim-tag-bg);
-  color: var(--sim-tag-text);
-  border: 1px solid var(--sim-tag-border);
+.sim-os-card-helper {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--sim-text-secondary);
 }
 
-.sim-os-card-badge.is-live {
-  background: rgba(46, 160, 67, 0.14);
-  color: #16652c;
-  border-color: rgba(46, 160, 67, 0.35);
-}
-
-body.awsui-dark-mode .sim-os-card-badge.is-live {
-  color: #3fb950;
+.sim-logo-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
 }
 
 .sim-summary-row {

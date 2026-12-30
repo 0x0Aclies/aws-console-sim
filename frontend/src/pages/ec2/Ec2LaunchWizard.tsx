@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -12,58 +12,36 @@ import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import type { AccessDeniedDetail, SecurityGroupItem, SubnetItem } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
+import { OsLogo, type OsId } from '../../components/BrandLogos';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 
 interface OsCardDef {
-  id: string;
+  id: OsId;
   label: string;
   matchPrefix: string | null;
-  color: string;
   available: boolean;
 }
 
 const OS_CARDS: OsCardDef[] = [
-  { id: 'amazon-linux', label: 'Amazon Linux', matchPrefix: 'amazon linux', color: '#ff9900', available: true },
-  { id: 'ubuntu', label: 'Ubuntu', matchPrefix: 'ubuntu', color: '#e95420', available: true },
-  { id: 'macos', label: 'macOS', matchPrefix: null, color: '#999999', available: false },
-  { id: 'windows', label: 'Windows', matchPrefix: null, color: '#00a4ef', available: false },
-  { id: 'redhat', label: 'Red Hat', matchPrefix: null, color: '#ee0000', available: false },
-  { id: 'debian', label: 'Debian', matchPrefix: null, color: '#d70a53', available: false },
+  { id: 'amazon-linux', label: 'Amazon Linux', matchPrefix: 'amazon linux', available: true },
+  { id: 'macos', label: 'macOS', matchPrefix: null, available: false },
+  { id: 'ubuntu', label: 'Ubuntu', matchPrefix: 'ubuntu', available: true },
+  { id: 'windows', label: 'Windows', matchPrefix: null, available: false },
+  { id: 'redhat', label: 'Red Hat', matchPrefix: null, available: false },
+  { id: 'suse', label: 'SUSE Linux', matchPrefix: null, available: false },
+  { id: 'debian', label: 'Debian', matchPrefix: null, available: false },
 ];
 
-function OsBadgeIcon({ id, color }: { id: string; color: string }) {
-  return (
-    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-      <rect x="0" y="0" width="28" height="28" rx="6" fill={color} fillOpacity="0.18" stroke={color} strokeWidth="1.2" />
-      <text
-        x="14"
-        y="18"
-        textAnchor="middle"
-        fontSize="10.5"
-        fontWeight="700"
-        fill={color}
-        fontFamily="ui-sans-serif, system-ui, sans-serif"
-      >
-        {id === 'amazon-linux'
-          ? 'AL'
-          : id === 'ubuntu'
-          ? 'UB'
-          : id === 'macos'
-          ? 'Mac'
-          : id === 'windows'
-          ? 'Win'
-          : id === 'redhat'
-          ? 'RH'
-          : 'DB'}
-      </text>
-    </svg>
-  );
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
 }
 
 export default function Ec2LaunchWizard() {
   const navigate = useNavigate();
-  const { region, addFlash, bumpRefresh } = useConsole();
+  const { region, activePrincipal, addFlash, bumpRefresh } = useConsole();
+  const reqRef = useRef(0);
 
   const [name, setName] = useState('app-server-01');
   const [amis, setAmis] = useState<{ imageId: string; name: string; description?: string }[]>([]);
@@ -71,7 +49,7 @@ export default function Ec2LaunchWizard() {
   const [subnets, setSubnets] = useState<SubnetItem[]>([]);
   const [sgs, setSgs] = useState<SecurityGroupItem[]>([]);
 
-  const [selectedOs, setSelectedOs] = useState('amazon-linux');
+  const [selectedOs, setSelectedOs] = useState<OsId>('amazon-linux');
   const [imageId, setImageId] = useState('ami-0c55b159cbfafe1f0');
   const [instanceType, setInstanceType] = useState('t3.micro');
   const [instanceCount, setInstanceCount] = useState('1');
@@ -81,6 +59,7 @@ export default function Ec2LaunchWizard() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const reqId = ++reqRef.current;
     setDenied(null);
     Promise.all([
       api.get<{ amis: { imageId: string; name: string; description?: string }[]; instanceTypes: string[] }>(
@@ -90,6 +69,7 @@ export default function Ec2LaunchWizard() {
       api.get<{ securityGroups: SecurityGroupItem[] }>('/api/services/vpc/security-groups'),
     ])
       .then(([cat, sub, sg]) => {
+        if (reqId !== reqRef.current) return;
         setAmis(cat.amis);
         setTypes(cat.instanceTypes);
         setSubnets(sub.subnets);
@@ -98,11 +78,12 @@ export default function Ec2LaunchWizard() {
         setSubnetId(sub.subnets[0]?.subnetId || '');
         setSgId(sg.securityGroups[0]?.groupId || '');
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
+        if (reqId !== reqRef.current) return;
         if (e instanceof ApiError && e.denied) setDenied(e.denied);
-        else addFlash({ type: 'error', content: e?.message || 'Failed to load EC2 launch options.' });
+        else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to load EC2 launch options.') });
       });
-  }, [region]);
+  }, [region, activePrincipal.arn, addFlash]);
 
   const handleSelectOs = (card: OsCardDef) => {
     if (!card.available || !card.matchPrefix) return;
@@ -135,9 +116,9 @@ export default function Ec2LaunchWizard() {
       });
       bumpRefresh();
       navigate('/ec2/instances');
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
+      else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to launch instance.') });
     } finally {
       setSubmitting(false);
     }
@@ -177,7 +158,7 @@ export default function Ec2LaunchWizard() {
               header={
                 <Header
                   variant="h2"
-                  description="Choose a Quick Start OS image. Curated simulator AMIs are marked Available."
+                  description="Choose a Quick Start OS image for your instance."
                 >
                   Application and OS Images (Amazon Machine Image)
                 </Header>
@@ -187,24 +168,29 @@ export default function Ec2LaunchWizard() {
                 <Box fontWeight="bold" fontSize="body-s" color="text-body-secondary">
                   Quick Start
                 </Box>
-                <div className="sim-os-card-grid" role="radiogroup" aria-label="Quick Start operating system">
-                  {OS_CARDS.map((card) => (
-                    <button
-                      key={card.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedOs === card.id}
-                      disabled={!card.available}
-                      className={`sim-os-card ${selectedOs === card.id ? 'is-selected' : ''}`}
-                      onClick={() => handleSelectOs(card)}
-                    >
-                      <OsBadgeIcon id={card.id} color={card.color} />
-                      <span className="sim-os-card-label">{card.label}</span>
-                      <span className={`sim-os-card-badge ${card.available ? 'is-live' : ''}`}>
-                        {card.available ? 'Available' : 'Preview'}
-                      </span>
-                    </button>
-                  ))}
+                <div>
+                  <div className="sim-os-card-grid" role="radiogroup" aria-label="Quick Start operating system">
+                    {OS_CARDS.map((card) => (
+                      <button
+                        key={card.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedOs === card.id}
+                        disabled={!card.available}
+                        title={card.available ? undefined : 'AMI not seeded in local catalog'}
+                        className={`sim-os-card ${selectedOs === card.id ? 'is-selected' : ''}`}
+                        onClick={() => handleSelectOs(card)}
+                      >
+                        <span className="sim-os-card-logo">
+                          <OsLogo osId={card.id} size={42} />
+                        </span>
+                        <span className="sim-os-card-label">{card.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="sim-os-card-helper">
+                    Amazon Linux and Ubuntu AMIs are seeded in this local simulator.
+                  </div>
                 </div>
 
                 <FormField label="Amazon Machine Image (AMI)">

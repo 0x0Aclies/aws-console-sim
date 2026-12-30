@@ -5,98 +5,40 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
-import FormField from '@cloudscape-design/components/form-field';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import Header from '@cloudscape-design/components/header';
-import Input from '@cloudscape-design/components/input';
 import Modal from '@cloudscape-design/components/modal';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import Table from '@cloudscape-design/components/table';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import { Mode } from '@cloudscape-design/global-styles';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { api, ApiError } from '../../api/client';
+import { useNavigate } from 'react-router-dom';
+import { api } from '../../api/client';
 import type {
   AccessDeniedDetail,
   CwDashboardDetail,
   CwDashboardsListResponse,
   CwDashboardSummary,
-  CwDashboardWidget,
 } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
 import {
+  extractRawDashboardBody,
   formatBytes,
   formatTimestamp,
   getErrorMessage,
+  getWidgetSubtitle,
+  getWidgetTitle,
   isAccessDeniedError,
   parseDashboardWidgets,
-  SAMPLE_DASHBOARD_BODY,
 } from './cloudwatchUtils';
 
 const LazyAceEditor = React.lazy(() => import('../../components/AceEditorInner'));
 
-const DASHBOARD_NAME_RE = /^[a-zA-Z0-9_-]{1,255}$/;
-const MAX_DASHBOARD_BYTES = 256 * 1024;
-const utf8Encoder = new TextEncoder();
-
-function isForbiddenError(err: unknown): boolean {
-  return (isAccessDeniedError(err) && Boolean(err.denied)) || (err instanceof ApiError && err.status === 403);
-}
-
-function getWidgetTitle(widget: CwDashboardWidget, idx: number): string {
-  const props = widget.properties;
-  if (props && typeof props.title === 'string' && props.title.trim()) {
-    return props.title.trim();
-  }
-  return `Widget ${idx + 1}`;
-}
-
-function getWidgetSubtitle(widget: CwDashboardWidget): string {
-  const props = widget.properties;
-  if (!props) return 'No properties configured';
-  if (widget.type === 'metric' && Array.isArray(props.metrics)) {
-    return `${props.metrics.length} metric expression(s)`;
-  }
-  if (widget.type === 'log' && typeof props.query === 'string') {
-    return props.query.length > 72 ? `${props.query.slice(0, 72)}...` : props.query;
-  }
-  if (widget.type === 'text' && typeof props.markdown === 'string') {
-    const firstLine = props.markdown.split('\n')[0] || '';
-    return firstLine.length > 72 ? `${firstLine.slice(0, 72)}...` : firstLine;
-  }
-  if (typeof props.region === 'string') {
-    return `Region: ${props.region}`;
-  }
-  return 'Custom widget configuration';
-}
-
-function extractRawBody(detail: CwDashboardDetail): string {
-  if (typeof detail.rawBody === 'string' && detail.rawBody.trim()) {
-    try {
-      return JSON.stringify(JSON.parse(detail.rawBody), null, 2);
-    } catch {
-      return detail.rawBody;
-    }
-  }
-  if (typeof detail.dashboardBody === 'string') {
-    try {
-      return JSON.stringify(JSON.parse(detail.dashboardBody), null, 2);
-    } catch {
-      return detail.dashboardBody;
-    }
-  }
-  if (detail.dashboardBody && typeof detail.dashboardBody === 'object') {
-    return JSON.stringify(detail.dashboardBody, null, 2);
-  }
-  return JSON.stringify({ widgets: [] }, null, 2);
-}
-
 export default function CloudWatchDashboardsPage() {
-  const { region, accountId, activePrincipal, refreshNonce, bumpRefresh, addFlash, mode } =
-    useConsole();
-  const location = useLocation();
+  const { region, activePrincipal, refreshNonce, bumpRefresh, addFlash, mode } = useConsole();
   const navigate = useNavigate();
 
   const [dashboards, setDashboards] = useState<CwDashboardSummary[]>([]);
@@ -110,16 +52,6 @@ export default function CloudWatchDashboardsPage() {
   const [auxLoading, setAuxLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  // Create / Edit modal state
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editorMode, setEditorMode] = useState<'create' | 'edit'>('create');
-  const [editorName, setEditorName] = useState('');
-  const [editorBody, setEditorBody] = useState(() =>
-    JSON.stringify({ widgets: [] }, null, 2)
-  );
-  const [saving, setSaving] = useState(false);
-  const [editorError, setEditorError] = useState<string | null>(null);
-
   // Delete modal state
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -127,11 +59,15 @@ export default function CloudWatchDashboardsPage() {
   const reqRef = useRef(0);
   const auxReqRef = useRef(0);
   const ctxGenRef = useRef(0);
+  const prevCtxRef = useRef(`${region}|${activePrincipal.arn}`);
 
   const activeDashboard = selectedDashboards[0] || null;
 
-  // Clear state cleanly on region or principal switch
+  // Guard context switch reset so initial mount (and StrictMode remount) never wipes state spuriously
   useEffect(() => {
+    const key = `${region}|${activePrincipal.arn}`;
+    if (prevCtxRef.current === key) return;
+    prevCtxRef.current = key;
     reqRef.current += 1;
     auxReqRef.current += 1;
     ctxGenRef.current += 1;
@@ -143,10 +79,7 @@ export default function CloudWatchDashboardsPage() {
     setLoading(false);
     setDenied(null);
     setLoadError(null);
-    setSaving(false);
     setDeleting(false);
-    setEditorError(null);
-    setEditorOpen(false);
     setDeleteOpen(false);
   }, [region, activePrincipal.arn]);
 
@@ -220,18 +153,6 @@ export default function CloudWatchDashboardsPage() {
     void loadDashboardDetail(activeDashboard.dashboardName);
   }, [activeDashboard?.dashboardName, region, activePrincipal.arn, refreshNonce, loadDashboardDetail]);
 
-  // Honor ?action=create from Overview CTA
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.get('action') === 'create') {
-      setEditorMode('create');
-      setEditorName('');
-      setEditorBody(JSON.stringify(SAMPLE_DASHBOARD_BODY, null, 2));
-      setEditorOpen(true);
-      navigate('/cloudwatch/dashboards', { replace: true });
-    }
-  }, [location.search, navigate]);
-
   const filteredDashboards = useMemo(() => {
     const q = textFilter.trim().toLowerCase();
     if (!q) return dashboards;
@@ -242,103 +163,12 @@ export default function CloudWatchDashboardsPage() {
     );
   }, [dashboards, textFilter]);
 
-  const detailRawJson = useMemo(() => (detail ? extractRawBody(detail) : ''), [detail]);
+  const detailRawJson = useMemo(() => (detail ? extractRawDashboardBody(detail) : ''), [detail]);
   const detailParsed = useMemo(() => parseDashboardWidgets(detailRawJson), [detailRawJson]);
-  const editorParsed = useMemo(() => parseDashboardWidgets(editorBody), [editorBody]);
-  const editorByteLength = useMemo(() => utf8Encoder.encode(editorBody).length, [editorBody]);
-  const editorNameError =
-    editorName.length > 0 && !DASHBOARD_NAME_RE.test(editorName.trim())
-      ? 'Name must be 1–255 characters using only letters, numbers, hyphens (-), and underscores (_).'
-      : null;
-  const editorBodySizeError =
-    editorByteLength > MAX_DASHBOARD_BYTES
-      ? `Dashboard body exceeds 256 KB UTF-8 limit (${formatBytes(editorByteLength)}).`
-      : null;
-  const editorBodyError = editorParsed.error || editorBodySizeError;
 
-  const openCreateModal = () => {
-    setEditorMode('create');
-    setEditorName('');
-    setEditorBody(JSON.stringify({ widgets: [] }, null, 2));
-    setEditorError(null);
-    setEditorOpen(true);
-  };
-
-  const openEditModal = () => {
-    if (!activeDashboard || !detail) return;
-    setEditorMode('edit');
-    setEditorName(activeDashboard.dashboardName);
-    setEditorBody(detailRawJson);
-    setEditorError(null);
-    setEditorOpen(true);
-  };
-
-  const handleSaveDashboard = async () => {
-    const name = editorName.trim();
-    if (!DASHBOARD_NAME_RE.test(name)) {
-      setEditorError(
-        'Dashboard name must be 1–255 characters using only letters, numbers, hyphens (-), and underscores (_).'
-      );
-      return;
-    }
-    if (editorBodyError) {
-      setEditorError(editorBodyError);
-      return;
-    }
-    const gen = ctxGenRef.current;
-    setSaving(true);
-    setEditorError(null);
-    setDenied(null);
-    try {
-      const parsedBody: unknown = JSON.parse(editorBody);
-      const putRes = await api.put<{ dashboardArn?: string }>(
-        `/api/services/cloudwatch/dashboards/${encodeURIComponent(name)}`,
-        { dashboardBody: parsedBody }
-      );
-      if (gen !== ctxGenRef.current) return;
-      addFlash({
-        type: 'success',
-        header: editorMode === 'create' ? 'Dashboard created' : 'Dashboard updated',
-        content: name,
-      });
-      setEditorOpen(false);
-      setEditorError(null);
-      setSelectedDashboards([
-        {
-          dashboardName: name,
-          dashboardArn:
-            putRes?.dashboardArn ||
-            (detail && detail.dashboardName === name
-              ? detail.dashboardArn
-              : `arn:aws:cloudwatch::${accountId}:dashboard/${name}`),
-          lastModified: new Date().toISOString(),
-          size: editorByteLength,
-        },
-      ]);
-      bumpRefresh();
-    } catch (e: unknown) {
-      if (gen !== ctxGenRef.current) return;
-      if (isForbiddenError(e)) {
-        setEditorOpen(false);
-        setEditorError(null);
-        if (isAccessDeniedError(e) && e.denied) {
-          setDenied(e.denied);
-        } else {
-          addFlash({
-            type: 'error',
-            header: 'Save failed',
-            content: getErrorMessage(e, 'Access denied saving dashboard.'),
-          });
-        }
-      } else {
-        setEditorError(getErrorMessage(e, 'Failed to save dashboard.'));
-      }
-    } finally {
-      if (gen === ctxGenRef.current) {
-        setSaving(false);
-      }
-    }
-  };
+  const goCreate = () => navigate('/cloudwatch/dashboards/create');
+  const goEdit = (name: string) =>
+    navigate(`/cloudwatch/dashboards/${encodeURIComponent(name)}`);
 
   const handleDeleteDashboard = async () => {
     if (!activeDashboard) return;
@@ -378,20 +208,12 @@ export default function CloudWatchDashboardsPage() {
     }
   };
 
-  const handleFormatEditorJson = () => {
-    try {
-      setEditorBody(JSON.stringify(JSON.parse(editorBody), null, 2));
-    } catch {
-      // ignore invalid JSON
-    }
-  };
-
   return (
     <ContentLayout
       header={
         <Header
           variant="h1"
-          description={`Region: ${region} — Build and inspect custom CloudWatch dashboards with widget JSON definitions.`}
+          description={`Console region: ${region} — Dashboard ARNs are global (arn:aws:cloudwatch::<account>:dashboard/<name>); each widget inside defines its own data region.`}
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button
@@ -400,11 +222,7 @@ export default function CloudWatchDashboardsPage() {
                 loading={loading}
                 onClick={() => void loadDashboards()}
               />
-              <Button
-                variant="primary"
-                wrapText={false}
-                onClick={openCreateModal}
-              >
+              <Button variant="primary" wrapText={false} onClick={goCreate}>
                 Create dashboard
               </Button>
             </SpaceBetween>
@@ -445,8 +263,8 @@ export default function CloudWatchDashboardsPage() {
                 <SpaceBetween direction="horizontal" size="xs">
                   <Button
                     wrapText={false}
-                    disabled={!activeDashboard || !detail || auxLoading}
-                    onClick={openEditModal}
+                    disabled={!activeDashboard}
+                    onClick={() => activeDashboard && goEdit(activeDashboard.dashboardName)}
                   >
                     Edit dashboard
                   </Button>
@@ -457,11 +275,7 @@ export default function CloudWatchDashboardsPage() {
                   >
                     Delete
                   </Button>
-                  <Button
-                    variant="primary"
-                    wrapText={false}
-                    onClick={openCreateModal}
-                  >
+                  <Button variant="primary" wrapText={false} onClick={goCreate}>
                     Create dashboard
                   </Button>
                 </SpaceBetween>
@@ -507,9 +321,15 @@ export default function CloudWatchDashboardsPage() {
             },
             {
               id: 'arn',
-              header: 'ARN',
+              header: 'Global ARN',
               cell: (d) => (
-                <code style={{ overflowWrap: 'anywhere' }}>{d.dashboardArn}</code>
+                <CopyToClipboard
+                  copyButtonAriaLabel={`Copy global ARN for ${d.dashboardName}`}
+                  copyErrorText="ARN failed to copy"
+                  copySuccessText="Global ARN copied"
+                  textToCopy={d.dashboardArn}
+                  variant="inline"
+                />
               ),
             },
           ]}
@@ -517,9 +337,9 @@ export default function CloudWatchDashboardsPage() {
             <div className="sim-empty-centered">
               <strong>No dashboards</strong>
               <Box variant="small" color="text-body-secondary">
-                Create a CloudWatch dashboard to organize metric, log, and runbook widgets.
+                Create a CloudWatch dashboard to organize metric, KPI, log, and runbook widgets.
               </Box>
-              <Button variant="primary" wrapText={false} onClick={openCreateModal}>
+              <Button variant="primary" wrapText={false} onClick={goCreate}>
                 Create dashboard
               </Button>
             </div>
@@ -532,7 +352,23 @@ export default function CloudWatchDashboardsPage() {
             header={
               <Header
                 variant="h2"
-                description={detail?.dashboardArn || activeDashboard.dashboardArn}
+                description={
+                  <SpaceBetween size="xxs">
+                    <span>
+                      Global ARN:{' '}
+                      <CopyToClipboard
+                        copyButtonAriaLabel="Copy global dashboard ARN"
+                        copyErrorText="ARN failed to copy"
+                        copySuccessText="Global ARN copied"
+                        textToCopy={detail?.dashboardArn || activeDashboard.dashboardArn}
+                        variant="inline"
+                      />
+                    </span>
+                    <Box variant="small" color="text-body-secondary">
+                      Global ARN has no region segment; individual widgets define their own data region.
+                    </Box>
+                  </SpaceBetween>
+                }
                 actions={
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button
@@ -543,15 +379,11 @@ export default function CloudWatchDashboardsPage() {
                     />
                     <Button
                       wrapText={false}
-                      disabled={!detail || auxLoading}
-                      onClick={openEditModal}
+                      onClick={() => goEdit(activeDashboard.dashboardName)}
                     >
-                      Edit JSON
+                      Edit dashboard
                     </Button>
-                    <Button
-                      wrapText={false}
-                      onClick={() => setDeleteOpen(true)}
-                    >
+                    <Button wrapText={false} onClick={() => setDeleteOpen(true)}>
                       Delete
                     </Button>
                   </SpaceBetween>
@@ -578,7 +410,7 @@ export default function CloudWatchDashboardsPage() {
                   </Box>
                   {detailParsed.widgets.length === 0 ? (
                     <Box variant="small" color="text-body-secondary">
-                      This dashboard has no widgets yet. Click Edit JSON to add widgets.
+                      This dashboard has no widgets yet. Click Edit dashboard to add widgets.
                     </Box>
                   ) : (
                     <div
@@ -612,7 +444,15 @@ export default function CloudWatchDashboardsPage() {
                             <Box fontWeight="bold" fontSize="body-m">
                               {getWidgetTitle(w, idx)}
                             </Box>
-                            <Badge color={w.type === 'metric' ? 'blue' : w.type === 'log' ? 'green' : 'grey'}>
+                            <Badge
+                              color={
+                                w.type === 'metric'
+                                  ? 'blue'
+                                  : w.type === 'log'
+                                    ? 'green'
+                                    : 'grey'
+                              }
+                            >
                               {w.type || 'custom'}
                             </Badge>
                           </div>
@@ -620,7 +460,11 @@ export default function CloudWatchDashboardsPage() {
                             {getWidgetSubtitle(w)}
                           </Box>
                           <Box fontSize="body-s" color="text-body-secondary">
-                            Size: {w.width ?? '—'} × {w.height ?? '—'} · Pos: ({w.x ?? 0}, {w.y ?? 0})
+                            Size: {w.width ?? '—'} × {w.height ?? '—'} · Pos: ({w.x ?? 0},{' '}
+                            {w.y ?? 0})
+                            {typeof w.properties?.region === 'string'
+                              ? ` · Widget region: ${w.properties.region}`
+                              : ''}
                           </Box>
                         </div>
                       ))}
@@ -656,120 +500,6 @@ export default function CloudWatchDashboardsPage() {
         )}
       </SpaceBetween>
 
-      {/* Create / Edit Dashboard Modal */}
-      <Modal
-        visible={editorOpen}
-        size="large"
-        onDismiss={() => {
-          setEditorOpen(false);
-          setEditorError(null);
-        }}
-        header={editorMode === 'create' ? 'Create dashboard' : `Edit dashboard ${editorName}`}
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setEditorOpen(false);
-                  setEditorError(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                loading={saving}
-                disabled={
-                  !DASHBOARD_NAME_RE.test(editorName.trim()) || Boolean(editorBodyError)
-                }
-                onClick={() => void handleSaveDashboard()}
-              >
-                {editorMode === 'create' ? 'Create dashboard' : 'Save changes'}
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          {editorError && (
-            <Alert type="error" header="Could not save dashboard">
-              {editorError}
-            </Alert>
-          )}
-          <FormField
-            label="Dashboard name"
-            description="1–255 characters: alphanumeric, hyphens, and underscores (e.g. prod-api-health)."
-            errorText={editorNameError || undefined}
-          >
-            <Input
-              value={editorName}
-              disabled={editorMode === 'edit'}
-              onChange={({ detail: inp }) => setEditorName(inp.value)}
-              placeholder="prod-api-health"
-            />
-          </FormField>
-
-          <SpaceBetween size="xs">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '8px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <Box fontWeight="bold" fontSize="body-s">
-                Dashboard JSON body
-              </Box>
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  wrapText={false}
-                  onClick={() => setEditorBody(JSON.stringify(SAMPLE_DASHBOARD_BODY, null, 2))}
-                >
-                  Load sample widgets
-                </Button>
-                <Button
-                  wrapText={false}
-                  disabled={Boolean(editorParsed.error)}
-                  onClick={handleFormatEditorJson}
-                >
-                  Format JSON
-                </Button>
-              </SpaceBetween>
-            </div>
-
-            <Suspense
-              fallback={
-                <Box padding="l" textAlign="center">
-                  <Spinner /> Loading JSON editor...
-                </Box>
-              }
-            >
-              <LazyAceEditor
-                value={editorBody}
-                onChange={setEditorBody}
-                dark={mode === Mode.Dark}
-                height="320px"
-                language="json"
-              />
-            </Suspense>
-
-            {editorBodyError ? (
-              <Alert type="error" header="Invalid dashboard JSON">
-                {editorBodyError}
-              </Alert>
-            ) : (
-              <Box fontSize="body-s" color="text-body-secondary">
-                Valid JSON · {editorParsed.widgets.length} widget(s) detected ·{' '}
-                {formatBytes(editorByteLength)} / 256 KB
-              </Box>
-            )}
-          </SpaceBetween>
-        </SpaceBetween>
-      </Modal>
-
       {/* Delete Dashboard Modal */}
       <Modal
         visible={deleteOpen}
@@ -793,8 +523,7 @@ export default function CloudWatchDashboardsPage() {
         }
       >
         <Box>
-          Permanently delete dashboard <code>{activeDashboard?.dashboardName}</code> from{' '}
-          <code>{region}</code>?
+          Permanently delete dashboard <code>{activeDashboard?.dashboardName}</code>?
         </Box>
       </Modal>
     </ContentLayout>
