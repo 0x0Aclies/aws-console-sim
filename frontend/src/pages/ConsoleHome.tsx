@@ -17,13 +17,13 @@ import ServiceIcon from '../components/ServiceIcon';
 import { SERVICE_CATALOG, type ServiceDef } from '../constants/services';
 import { formatAccountId, useConsole } from '../state/ConsoleContext';
 
-const PREVIEW_SPOTLIGHT_IDS = [
-  'waf',
-  'guardduty',
-  'security-hub',
-  'cloudfront',
-  'eks',
-  'efs',
+const SPOTLIGHT_SERVICE_IDS = [
+  'rds',
+  'dynamodb',
+  'sqs',
+  'sns',
+  'cloudformation',
+  'billing',
 ];
 
 const MONTHS = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -67,7 +67,7 @@ const ALL_WIDGETS: { id: WidgetId; label: string; description: string }[] = [
   { id: 'health', label: 'AWS Health', description: 'Local health, denials, and audit metrics' },
   { id: 'resources', label: 'IAM & Resource Summary', description: 'Live regional and global resource counts' },
   { id: 'cost', label: 'Cost and usage', description: 'Synthetic zero-billing month summary' },
-  { id: 'upcoming', label: 'Explore upcoming services', description: 'Preview catalog services for policy simulation' },
+  { id: 'upcoming', label: 'Featured services', description: 'Quick links to databases, messaging, IaC, and billing' },
 ];
 
 function DragGripIcon() {
@@ -207,9 +207,9 @@ export default function ConsoleHome() {
     [recentlyVisited]
   );
 
-  const previewServices = useMemo(
+  const spotlightServices = useMemo(
     () =>
-      PREVIEW_SPOTLIGHT_IDS.map((id) => SERVICE_CATALOG.find((s) => s.id === id)).filter(
+      SPOTLIGHT_SERVICE_IDS.map((id) => SERVICE_CATALOG.find((s) => s.id === id)).filter(
         (s): s is ServiceDef => Boolean(s)
       ),
     []
@@ -725,22 +725,22 @@ export default function ConsoleHome() {
           </Container>
         )}
 
-        {/* Row 2 Col 3: Explore upcoming services */}
+        {/* Row 2 Col 3: Featured services */}
         {isVisible('upcoming') && (
           <Container
             header={
               <WidgetHeader
-                title="Explore upcoming services"
-                description="Policy simulation preview catalog"
+                title="Featured services"
+                description="Databases, messaging, IaC, and billing"
                 widgetId="upcoming"
-                action={<Link onFollow={() => setServicesMenuOpen(true)}>Browse</Link>}
+                action={<Link onFollow={() => setServicesMenuOpen(true)}>All services</Link>}
                 onHide={hideWidget}
                 onReset={resetLayout}
               />
             }
           >
             <div className="sim-preview-list">
-              {previewServices.map((svc) => (
+              {spotlightServices.map((svc) => (
                 <button
                   type="button"
                   key={svc.id}
@@ -752,7 +752,7 @@ export default function ConsoleHome() {
                     <span className="sim-preview-row-name">{svc.name}</span>
                     <span className="sim-preview-row-cat">{svc.category}</span>
                   </span>
-                  <span className="sim-preview-tag">Preview</span>
+                  {svc.global && <span className="sim-global-badge">Global</span>}
                 </button>
               ))}
             </div>

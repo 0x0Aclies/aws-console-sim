@@ -28,11 +28,14 @@ export const REGIONS: RegionInfo[] = [
   { code: 'ap-northeast-1', name: 'Asia Pacific (Tokyo)' },
 ];
 
-export const SERVICE_CATALOG: ServiceDef[] = catalogData as ServiceDef[];
+const RAW_SERVICE_CATALOG: ServiceDef[] = catalogData as ServiceDef[];
 
-export const IMPLEMENTED_SERVICES: ServiceDef[] = SERVICE_CATALOG.filter(
+// Hide unfinished preview-only placeholders so the UI only shows implemented services.
+export const SERVICE_CATALOG: ServiceDef[] = RAW_SERVICE_CATALOG.filter(
   (s) => s.maturity !== 'preview'
 );
+
+export const IMPLEMENTED_SERVICES: ServiceDef[] = SERVICE_CATALOG;
 
 export const SERVICE_CATEGORIES: string[] = Array.from(
   new Set(SERVICE_CATALOG.map((s) => s.category))

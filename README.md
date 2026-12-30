@@ -8,11 +8,10 @@ Everything binds to `127.0.0.1` and runs with a fake account (`123456789012`) an
 
 ## What's in it
 
-The catalog has **42 services**, split honestly by how much actually runs locally:
+The console UI shows **26 implemented services** (preview-only placeholders are hidden from the UI):
 
 - **Live (18):** IAM, STS, KMS, IAM Policy Simulator, S3, CloudTrail, Practice Labs, Snapshots & Reset, DynamoDB, SQS, SNS, EventBridge, CloudWatch, Secrets Manager, Systems Manager (Parameter Store), CloudFormation, Route 53, and Cognito. Backed by Moto state with IAM enforcement and CloudTrail logging.
 - **Modeled (8):** EC2, VPC, Lambda, API Gateway, RDS, ECS, ECR, and Billing & Cost Management. Real API state and IAM checks, but without a hypervisor, real packet forwarding, container runtime, or live database engine. Billing runs live Moto Budgets with `$0.00` modeled Cost Explorer and bills.
-- **Preview (16):** Read-only catalog pages (Elastic Beanstalk, EFS, Glacier, WAF, GuardDuty, Security Hub, CloudFront, ElastiCache, EKS, Step Functions, CodePipeline, CodeBuild, Athena, Glue, Bedrock, SageMaker) that link straight to the IAM Policy Simulator without fake create buttons.
 
 There's also an embedded **CloudShell** (`xterm.js`), an **IAM Policy Simulator** that prints step-by-step decision traces, and **snapshots/reset** so you can export or wipe the sandbox cleanly.
 
