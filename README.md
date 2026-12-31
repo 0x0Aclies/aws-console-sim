@@ -1,5 +1,8 @@
 # aws-console-sim
 
+[![CI](https://github.com/0x0Aclies/aws-console-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/0x0Aclies/aws-console-sim/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A local AWS Management Console simulator for practicing IAM, networking, serverless, storage, messaging, databases, and billing without an AWS account or any risk of spending money.
 
 The UI is built with React, TypeScript, and AWS Cloudscape Design System so it looks and behaves like the real console. Behind it sits a FastAPI server that enforces IAM policies (including explicit denies, permission boundaries, trust policies, and S3 Block Public Access), logs events to CloudTrail, and forwards allowed requests to a local Moto (`5.2.7`) server. Both the browser UI and external `aws` CLI / `boto3` calls hit the same backend and share the same state.
@@ -30,7 +33,7 @@ chmod +x scripts/*.sh
 - Backend / AWS endpoint: `http://127.0.0.1:8000`
 - Moto (internal): `http://127.0.0.1:5000`
 
-Stop with `./scripts/stop.sh`. If port `8000` is already busy, pass `BACKEND_PORT=18000 SIM_BACKEND_URL=http://127.0.0.1:18000` (and matching `MOTO_PORT` / `FRONTEND_PORT`).
+Stop with `./scripts/stop.sh`. If port `8000` is already busy, pass `BACKEND_PORT=18000 SIM_BACKEND_URL=http://127.0.0.1:18000` (and matching `MOTO_PORT` / `FRONTEND_PORT`). You can also override allowed CORS / CloudShell WebSocket origins with `SIM_ALLOWED_ORIGINS` (comma-separated; wildcards `*` are rejected).
 
 ### Docker Compose
 
@@ -148,6 +151,10 @@ cd frontend && npx tsc --noEmit && npm run build
 - [docs/service-catalog.md](docs/service-catalog.md) — all 42 services and limits
 - [docs/testing-and-audits.md](docs/testing-and-audits.md) — test runs and security notes
 - [CHANGELOG.md](CHANGELOG.md) — version history
+
+## License
+
+Released under the [MIT License](LICENSE).
 
 ## Known limits
 

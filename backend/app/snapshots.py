@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime
 import hashlib
 import io
 import json
+import math
 import re
 import uuid
 import zipfile
@@ -15,7 +17,15 @@ import httpx
 from botocore.exceptions import ClientError
 
 from .config import CURATED_AMIS, SUPPORTED_REGIONS, settings
-from .db import get_boundary_arn, get_conn, reset_runtime_tables, set_boundary_arn, utc_now_iso
+from .db import (
+    get_boundary_arn,
+    get_conn,
+    get_sim_meta,
+    reset_runtime_tables,
+    set_boundary_arn,
+    set_sim_meta,
+    utc_now_iso,
+)
 from .moto_client import boto_client
 
 _VALID_REGIONS = {r["code"] for r in SUPPORTED_REGIONS}
@@ -42,6 +52,77 @@ _MAX_ROUTE53_ZONES = 100
 _MAX_ROUTE53_RECORDS_PER_ZONE = 500
 _MAX_ECR_REPOS = 100
 _MAX_ECR_IMAGES_PER_REPO = 100
+_MAX_RDS_SUBNET_GROUPS = 100
+_MAX_RDS_PARAMETER_GROUPS = 100
+_MAX_RDS_INSTANCES = 100
+_MAX_BILLING_BUDGETS = 100
+_MAX_BILLING_NOTIFICATIONS = 20
+
+_RDS_IDENT_RE = re.compile(r"\A[A-Za-z0-9._\-]{1,63}\Z")
+_RDS_GROUP_NAME_RE = re.compile(r"\A[A-Za-z0-9._\-]{1,255}\Z")
+_BUDGET_NAME_RE = re.compile(r"\A[A-Za-z0-9._\-]{1,100}\Z")
+_BILLING_EMAIL_RE = re.compile(
+    r"\A[^@\s<>\"'\\\x00-\x1f\x7f]+@[^@.\s<>\"'\\\x00-\x1f\x7f][^@\s<>\"'\\\x00-\x1f\x7f]*\.[^@\s<>\"'\\\x00-\x1f\x7f]+\Z"
+)
+_PREFS_META_KEY = "billing_preferences_json"
+_PREFS_BOOL_KEYS = ("pdfInvoiceDelivery", "freeTierAlerts", "billingAlerts", "creditSharing")
+_ALLOWED_PREF_KEYS = frozenset((*_PREFS_BOOL_KEYS, "alertEmail", "localOnly"))
+_SYNTHETIC_SUBSCRIBER_EMAIL = "snapshot-restored@example.invalid"
+_ALLOWED_BUDGET_TYPES = frozenset(
+    {
+        "COST",
+        "USAGE",
+        "RI_UTILIZATION",
+        "RI_COVERAGE",
+        "SAVINGS_PLANS_UTILIZATION",
+        "SAVINGS_PLANS_COVERAGE",
+    }
+)
+_ALLOWED_TIME_UNITS = frozenset({"DAILY", "MONTHLY", "QUARTERLY", "ANNUALLY"})
+_ALLOWED_NOTIFICATION_TYPES = frozenset({"ACTUAL", "FORECASTED"})
+_ALLOWED_COMPARISON_OPS = frozenset({"GREATER_THAN", "LESS_THAN", "EQUAL_TO"})
+_ALLOWED_THRESHOLD_TYPES = frozenset({"PERCENTAGE", "ABSOLUTE_VALUE"})
+_ALLOWED_COST_TYPE_KEYS = frozenset(
+    {
+        "IncludeTax",
+        "IncludeSubscription",
+        "UseBlended",
+        "IncludeRefund",
+        "IncludeCredit",
+        "IncludeUpfront",
+        "IncludeRecurring",
+        "IncludeOtherSubscription",
+        "IncludeSupport",
+        "IncludeDiscount",
+        "UseAmortized",
+    }
+)
+
+
+def _is_valid_billing_email(email: str) -> bool:
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in email):
+        return False
+    if email == "":
+        return True
+    if len(email) > 254 or any(ch.isspace() for ch in email):
+        return False
+    return bool(_BILLING_EMAIL_RE.fullmatch(email))
+
+
+def _is_default_pg_name(name: str) -> bool:
+    return name == "default" or name.startswith("default.")
+
+
+def _validate_positive_number(raw: Any, ctx: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise ValueError(f"{ctx} must be a positive finite number.")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{ctx} must be a valid number.") from exc
+    if not math.isfinite(val) or val <= 0:
+        raise ValueError(f"{ctx} must be finite and > 0.")
+    return val
 
 
 def _validate_region_field(reg: Any, ctx: str) -> str:
@@ -258,6 +339,191 @@ def validate_snapshot_payload(payload: Any) -> None:
                     raise ValueError("Policy JSON must be an object")
             except (json.JSONDecodeError, ValueError) as exc:
                 raise ValueError(f"ECR repository '{rname}' Policy is not valid JSON object.") from exc
+
+    # --- Optional RDS section validation ---
+    rds_data = payload.get("rds")
+    if rds_data is not None:
+        if not isinstance(rds_data, dict):
+            raise ValueError("Snapshot 'rds' field must be an object.")
+        subgrps = rds_data.get("subnetGroups", [])
+        if subgrps is not None:
+            if not isinstance(subgrps, list) or len(subgrps) > _MAX_RDS_SUBNET_GROUPS:
+                raise ValueError(f"Snapshot 'rds.subnetGroups' must be a list with <= {_MAX_RDS_SUBNET_GROUPS} entries.")
+            for sg in subgrps:
+                if not isinstance(sg, dict):
+                    raise ValueError("Each entry in 'rds.subnetGroups' must be an object.")
+                sg_name = sg.get("DBSubnetGroupName")
+                if not isinstance(sg_name, str) or not _RDS_GROUP_NAME_RE.fullmatch(sg_name) or ".." in sg_name:
+                    raise ValueError(f"Invalid DBSubnetGroupName in 'rds.subnetGroups': {sg_name!r}")
+                _validate_region_field(sg.get("Region", "us-east-1"), f"rds.subnetGroups '{sg_name}'")
+                if sg.get("DBSubnetGroupDescription") is not None and not isinstance(sg["DBSubnetGroupDescription"], str):
+                    raise ValueError(f"RDS subnet group '{sg_name}' description must be a string.")
+                subnets = sg.get("Subnets", [])
+                if not isinstance(subnets, list):
+                    raise ValueError(f"RDS subnet group '{sg_name}' Subnets must be a list.")
+                for sref in subnets:
+                    if not isinstance(sref, dict):
+                        raise ValueError(f"RDS subnet group '{sg_name}' Subnets entries must be objects.")
+
+        pgs = rds_data.get("parameterGroups", [])
+        if pgs is not None:
+            if not isinstance(pgs, list) or len(pgs) > _MAX_RDS_PARAMETER_GROUPS:
+                raise ValueError(
+                    f"Snapshot 'rds.parameterGroups' must be a list with <= {_MAX_RDS_PARAMETER_GROUPS} entries."
+                )
+            for pg in pgs:
+                if not isinstance(pg, dict):
+                    raise ValueError("Each entry in 'rds.parameterGroups' must be an object.")
+                pg_name = pg.get("DBParameterGroupName")
+                if not isinstance(pg_name, str) or not _RDS_GROUP_NAME_RE.fullmatch(pg_name) or ".." in pg_name:
+                    raise ValueError(f"Invalid DBParameterGroupName in 'rds.parameterGroups': {pg_name!r}")
+                pg_fam = pg.get("DBParameterGroupFamily")
+                if (
+                    not isinstance(pg_fam, str)
+                    or not pg_fam.strip()
+                    or ".." in pg_fam
+                    or "/" in pg_fam
+                    or "\\" in pg_fam
+                ):
+                    raise ValueError(f"Invalid DBParameterGroupFamily for '{pg_name}': {pg_fam!r}")
+                _validate_region_field(pg.get("Region", "us-east-1"), f"rds.parameterGroups '{pg_name}'")
+                if pg.get("Description") is not None and not isinstance(pg["Description"], str):
+                    raise ValueError(f"RDS parameter group '{pg_name}' Description must be a string.")
+                params = pg.get("Parameters", [])
+                if not isinstance(params, list):
+                    raise ValueError(f"RDS parameter group '{pg_name}' Parameters must be a list.")
+                for p in params:
+                    if not isinstance(p, dict) or not isinstance(p.get("ParameterName"), str) or not p["ParameterName"].strip():
+                        raise ValueError(f"RDS parameter group '{pg_name}' Parameters entries require ParameterName.")
+
+        insts = rds_data.get("instances", [])
+        if insts is not None:
+            if not isinstance(insts, list) or len(insts) > _MAX_RDS_INSTANCES:
+                raise ValueError(f"Snapshot 'rds.instances' must be a list with <= {_MAX_RDS_INSTANCES} entries.")
+            for inst in insts:
+                if not isinstance(inst, dict):
+                    raise ValueError("Each entry in 'rds.instances' must be an object.")
+                db_id = inst.get("DBInstanceIdentifier")
+                if not isinstance(db_id, str) or not _RDS_IDENT_RE.fullmatch(db_id) or ".." in db_id:
+                    raise ValueError(f"Invalid DBInstanceIdentifier in 'rds.instances': {db_id!r}")
+                _validate_region_field(inst.get("Region", "us-east-1"), f"rds.instances '{db_id}'")
+                if not isinstance(inst.get("Engine"), str) or not inst["Engine"].strip():
+                    raise ValueError(f"RDS instance '{db_id}' requires a valid Engine string.")
+                if not isinstance(inst.get("DBInstanceClass"), str) or not inst["DBInstanceClass"].strip():
+                    raise ValueError(f"RDS instance '{db_id}' requires a valid DBInstanceClass string.")
+                if inst.get("AllocatedStorage") is not None:
+                    alloc = inst["AllocatedStorage"]
+                    if isinstance(alloc, bool) or not isinstance(alloc, int) or alloc < 1:
+                        raise ValueError(f"RDS instance '{db_id}' AllocatedStorage must be an integer >= 1.")
+                if inst.get("Port") is not None:
+                    port = inst["Port"]
+                    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+                        raise ValueError(f"RDS instance '{db_id}' Port must be an integer in 1..65535.")
+                if inst.get("BackupRetentionPeriod") is not None:
+                    ret = inst["BackupRetentionPeriod"]
+                    if isinstance(ret, bool) or not isinstance(ret, int) or not (0 <= ret <= 35):
+                        raise ValueError(f"RDS instance '{db_id}' BackupRetentionPeriod must be 0..35.")
+                for bkey in (
+                    "PubliclyAccessible",
+                    "StorageEncrypted",
+                    "MultiAZ",
+                    "AutoMinorVersionUpgrade",
+                    "DeletionProtection",
+                    "CopyTagsToSnapshot",
+                    "IAMDatabaseAuthenticationEnabled",
+                ):
+                    if inst.get(bkey) is not None and not isinstance(inst[bkey], bool):
+                        raise ValueError(f"RDS instance '{db_id}' {bkey} must be a boolean.")
+                if inst.get("VpcSecurityGroups") is not None:
+                    if not isinstance(inst["VpcSecurityGroups"], list) or not all(
+                        isinstance(x, dict) for x in inst["VpcSecurityGroups"]
+                    ):
+                        raise ValueError(f"RDS instance '{db_id}' VpcSecurityGroups must be a list of objects.")
+                if inst.get("DBParameterGroupNames") is not None:
+                    if not isinstance(inst["DBParameterGroupNames"], list) or not all(
+                        isinstance(x, str) for x in inst["DBParameterGroupNames"]
+                    ):
+                        raise ValueError(f"RDS instance '{db_id}' DBParameterGroupNames must be a list of strings.")
+                if inst.get("Tags") is not None:
+                    if not isinstance(inst["Tags"], list) or not all(
+                        isinstance(t, dict) and isinstance(t.get("Key"), str) and isinstance(t.get("Value"), str)
+                        for t in inst["Tags"]
+                    ):
+                        raise ValueError(f"RDS instance '{db_id}' Tags must be a list of {{Key, Value}} objects.")
+
+    # --- Optional Billing section validation ---
+    billing_data = payload.get("billing")
+    if billing_data is not None:
+        if not isinstance(billing_data, dict):
+            raise ValueError("Snapshot 'billing' field must be an object.")
+        budgets = billing_data.get("budgets", [])
+        if budgets is not None:
+            if not isinstance(budgets, list) or len(budgets) > _MAX_BILLING_BUDGETS:
+                raise ValueError(
+                    f"Snapshot 'billing.budgets' must be a list with <= {_MAX_BILLING_BUDGETS} entries."
+                )
+            for b in budgets:
+                if not isinstance(b, dict):
+                    raise ValueError("Each entry in 'billing.budgets' must be an object.")
+                bname = b.get("BudgetName")
+                if not isinstance(bname, str) or not _BUDGET_NAME_RE.fullmatch(bname) or ".." in bname:
+                    raise ValueError(f"Invalid BudgetName in 'billing.budgets': {bname!r}")
+                btype = b.get("BudgetType", "COST")
+                if not isinstance(btype, str) or btype not in _ALLOWED_BUDGET_TYPES:
+                    raise ValueError(f"Invalid BudgetType for '{bname}': {btype!r}")
+                tunit = b.get("TimeUnit", "MONTHLY")
+                if not isinstance(tunit, str) or tunit not in _ALLOWED_TIME_UNITS:
+                    raise ValueError(f"Invalid TimeUnit for '{bname}': {tunit!r}")
+                lim = b.get("BudgetLimit")
+                if not isinstance(lim, dict):
+                    raise ValueError(f"Budget '{bname}' requires a BudgetLimit object.")
+                _validate_positive_number(lim.get("Amount"), f"Budget '{bname}' BudgetLimit.Amount")
+                if not isinstance(lim.get("Unit"), str) or not lim["Unit"].strip():
+                    raise ValueError(f"Budget '{bname}' BudgetLimit.Unit must be a non-empty string.")
+                ctypes = b.get("CostTypes")
+                if ctypes is not None:
+                    if not isinstance(ctypes, dict):
+                        raise ValueError(f"Budget '{bname}' CostTypes must be an object.")
+                    for ck, cv in ctypes.items():
+                        if ck not in _ALLOWED_COST_TYPE_KEYS or not isinstance(cv, bool):
+                            raise ValueError(f"Invalid CostTypes entry '{ck}' in budget '{bname}'.")
+                tp = b.get("TimePeriod")
+                if tp is not None:
+                    if not isinstance(tp, dict):
+                        raise ValueError(f"Budget '{bname}' TimePeriod must be an object.")
+                    for tpk in ("Start", "End"):
+                        if tp.get(tpk) is not None and not isinstance(tp[tpk], str):
+                            raise ValueError(f"Budget '{bname}' TimePeriod.{tpk} must be a string.")
+                notifs = b.get("Notifications", [])
+                if not isinstance(notifs, list) or len(notifs) > _MAX_BILLING_NOTIFICATIONS:
+                    raise ValueError(
+                        f"Budget '{bname}' Notifications must be a list with <= {_MAX_BILLING_NOTIFICATIONS} entries."
+                    )
+                for n in notifs:
+                    if not isinstance(n, dict):
+                        raise ValueError(f"Notification entry in budget '{bname}' must be an object.")
+                    if n.get("NotificationType") not in _ALLOWED_NOTIFICATION_TYPES:
+                        raise ValueError(f"Invalid NotificationType in budget '{bname}': {n.get('NotificationType')!r}")
+                    if n.get("ComparisonOperator") not in _ALLOWED_COMPARISON_OPS:
+                        raise ValueError(
+                            f"Invalid ComparisonOperator in budget '{bname}': {n.get('ComparisonOperator')!r}"
+                        )
+                    _validate_positive_number(n.get("Threshold"), f"Budget '{bname}' notification Threshold")
+                    if n.get("ThresholdType") not in _ALLOWED_THRESHOLD_TYPES:
+                        raise ValueError(f"Invalid ThresholdType in budget '{bname}': {n.get('ThresholdType')!r}")
+
+        prefs = billing_data.get("preferences")
+        if prefs is not None:
+            if not isinstance(prefs, dict):
+                raise ValueError("Snapshot 'billing.preferences' must be an object or null.")
+            for pk, pv in prefs.items():
+                if pk not in _ALLOWED_PREF_KEYS:
+                    raise ValueError(f"Unknown key in 'billing.preferences': {pk!r}")
+                if pk == "alertEmail":
+                    if not isinstance(pv, str) or not _is_valid_billing_email(pv):
+                        raise ValueError(f"Invalid alertEmail in 'billing.preferences': {pv!r}")
+                elif not isinstance(pv, bool):
+                    raise ValueError(f"Flag 'billing.preferences.{pk}' must be a boolean.")
 
 
 def reset_moto() -> None:
@@ -1143,6 +1409,278 @@ def _export_ecr(regions: list[str]) -> list[dict[str, Any]]:
     return out
 
 
+def _export_rds(regions: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Export RDS subnet groups, custom parameter groups, and DB instances (never passwords)."""
+    subnet_groups_out: list[dict[str, Any]] = []
+    param_groups_out: list[dict[str, Any]] = []
+    instances_out: list[dict[str, Any]] = []
+
+    for reg in regions:
+        rds = boto_client("rds", region=reg)
+        ec2 = boto_client("ec2", region=reg)
+
+        vpc_by_id: dict[str, dict[str, str]] = {}
+        subnet_by_id: dict[str, dict[str, str]] = {}
+        sg_by_id: dict[str, dict[str, str]] = {}
+        try:
+            for v in ec2.describe_vpcs().get("Vpcs", []):
+                vname = next((t["Value"] for t in v.get("Tags", []) if t["Key"] == "Name"), "")
+                vpc_by_id[v["VpcId"]] = {"CidrBlock": v.get("CidrBlock", ""), "Name": vname}
+            for s in ec2.describe_subnets().get("Subnets", []):
+                vmeta = vpc_by_id.get(s.get("VpcId", ""), {})
+                sname = next((t["Value"] for t in s.get("Tags", []) if t["Key"] == "Name"), "")
+                subnet_by_id[s["SubnetId"]] = {
+                    "CidrBlock": s.get("CidrBlock", ""),
+                    "Name": sname,
+                    "AvailabilityZone": s.get("AvailabilityZone", ""),
+                    "VpcCidr": vmeta.get("CidrBlock", ""),
+                    "VpcName": vmeta.get("Name", ""),
+                }
+            for g in ec2.describe_security_groups().get("SecurityGroups", []):
+                vmeta = vpc_by_id.get(g.get("VpcId", ""), {})
+                sg_by_id[g["GroupId"]] = {
+                    "GroupName": g.get("GroupName", ""),
+                    "VpcCidr": vmeta.get("CidrBlock", ""),
+                    "VpcName": vmeta.get("Name", ""),
+                }
+        except ClientError:
+            pass
+
+        try:
+            for sg in rds.describe_db_subnet_groups().get("DBSubnetGroups", []):
+                sg_name = sg.get("DBSubnetGroupName", "")
+                if not sg_name or sg_name == "default":
+                    continue
+                sub_refs = []
+                for s in sg.get("Subnets", []):
+                    sid = s.get("SubnetIdentifier", "")
+                    smeta = subnet_by_id.get(sid, {})
+                    sub_refs.append(
+                        {
+                            "SubnetIdentifier": sid,
+                            "CidrBlock": smeta.get("CidrBlock", ""),
+                            "Name": smeta.get("Name", ""),
+                            "VpcCidr": smeta.get("VpcCidr", ""),
+                            "VpcName": smeta.get("VpcName", ""),
+                            "AvailabilityZone": (s.get("SubnetAvailabilityZone") or {}).get("Name")
+                            or smeta.get("AvailabilityZone", ""),
+                        }
+                    )
+                subnet_groups_out.append(
+                    {
+                        "Region": reg,
+                        "DBSubnetGroupName": sg_name,
+                        "DBSubnetGroupDescription": sg.get("DBSubnetGroupDescription", ""),
+                        "Subnets": sub_refs,
+                    }
+                )
+        except ClientError:
+            pass
+
+        try:
+            for pg in rds.describe_db_parameter_groups().get("DBParameterGroups", []):
+                pg_name = pg.get("DBParameterGroupName", "")
+                if not pg_name or _is_default_pg_name(pg_name):
+                    continue
+                params_out: list[dict[str, Any]] = []
+                try:
+                    for p in rds.describe_db_parameters(DBParameterGroupName=pg_name).get("Parameters", []):
+                        if p.get("ParameterName") and p.get("ParameterValue") is not None:
+                            p_entry: dict[str, Any] = {
+                                "ParameterName": str(p["ParameterName"]),
+                                "ParameterValue": str(p["ParameterValue"]),
+                            }
+                            if p.get("ApplyMethod"):
+                                p_entry["ApplyMethod"] = str(p["ApplyMethod"])
+                            params_out.append(p_entry)
+                except ClientError:
+                    pass
+                param_groups_out.append(
+                    {
+                        "Region": reg,
+                        "DBParameterGroupName": pg_name,
+                        "DBParameterGroupFamily": pg.get("DBParameterGroupFamily", ""),
+                        "Description": pg.get("Description", ""),
+                        "Parameters": params_out,
+                    }
+                )
+        except ClientError:
+            pass
+
+        try:
+            for inst in rds.describe_db_instances().get("DBInstances", []):
+                db_id = inst.get("DBInstanceIdentifier", "")
+                if not db_id:
+                    continue
+                sg_refs = []
+                for vsg in inst.get("VpcSecurityGroups", []):
+                    sgid = vsg.get("VpcSecurityGroupId", "")
+                    gmeta = sg_by_id.get(sgid, {})
+                    if gmeta.get("GroupName"):
+                        sg_refs.append(
+                            {
+                                "GroupName": gmeta["GroupName"],
+                                "VpcCidr": gmeta.get("VpcCidr", ""),
+                                "VpcName": gmeta.get("VpcName", ""),
+                            }
+                        )
+                pg_names = [
+                    p["DBParameterGroupName"]
+                    for p in inst.get("DBParameterGroups", [])
+                    if p.get("DBParameterGroupName") and not _is_default_pg_name(p["DBParameterGroupName"])
+                ]
+                tags_out: list[dict[str, str]] = []
+                try:
+                    raw_tags = rds.list_tags_for_resource(ResourceName=inst["DBInstanceArn"]).get("TagList", [])
+                except ClientError:
+                    raw_tags = inst.get("TagList", [])
+                for t in raw_tags or []:
+                    if isinstance(t.get("Key"), str) and isinstance(t.get("Value"), str):
+                        tags_out.append({"Key": t["Key"], "Value": t["Value"]})
+
+                endpoint = inst.get("Endpoint") or {}
+                port = endpoint.get("Port") or inst.get("DbInstancePort")
+                entry: dict[str, Any] = {
+                    "Region": reg,
+                    "DBInstanceIdentifier": db_id,
+                    "DBInstanceClass": inst.get("DBInstanceClass", "db.t3.micro"),
+                    "Engine": inst.get("Engine", "postgres"),
+                    "EngineVersion": inst.get("EngineVersion", ""),
+                    "MasterUsername": inst.get("MasterUsername", "admin"),
+                    "AllocatedStorage": int(inst.get("AllocatedStorage", 20)),
+                    "StorageType": inst.get("StorageType", "gp2"),
+                    "PubliclyAccessible": bool(inst.get("PubliclyAccessible", False)),
+                    "StorageEncrypted": bool(inst.get("StorageEncrypted", False)),
+                    "MultiAZ": bool(inst.get("MultiAZ", False)),
+                    "BackupRetentionPeriod": int(inst.get("BackupRetentionPeriod", 0)),
+                    "AutoMinorVersionUpgrade": bool(inst.get("AutoMinorVersionUpgrade", True)),
+                    "DeletionProtection": bool(inst.get("DeletionProtection", False)),
+                    "CopyTagsToSnapshot": bool(inst.get("CopyTagsToSnapshot", False)),
+                    "IAMDatabaseAuthenticationEnabled": bool(inst.get("IAMDatabaseAuthenticationEnabled", False)),
+                    "DBSubnetGroupName": (inst.get("DBSubnetGroup") or {}).get("DBSubnetGroupName") or "",
+                    "DBParameterGroupNames": pg_names,
+                    "VpcSecurityGroups": sg_refs,
+                    "Tags": tags_out,
+                    "passwordExcluded": True,
+                }
+                if inst.get("DBName"):
+                    entry["DBName"] = inst["DBName"]
+                if isinstance(port, int) and 1 <= port <= 65535:
+                    entry["Port"] = port
+                if inst.get("LicenseModel"):
+                    entry["LicenseModel"] = inst["LicenseModel"]
+                if inst.get("PreferredBackupWindow"):
+                    entry["PreferredBackupWindow"] = inst["PreferredBackupWindow"]
+                if inst.get("PreferredMaintenanceWindow"):
+                    entry["PreferredMaintenanceWindow"] = inst["PreferredMaintenanceWindow"]
+                instances_out.append(entry)
+        except ClientError:
+            pass
+
+    return {
+        "subnetGroups": subnet_groups_out[:_MAX_RDS_SUBNET_GROUPS],
+        "parameterGroups": param_groups_out[:_MAX_RDS_PARAMETER_GROUPS],
+        "instances": instances_out[:_MAX_RDS_INSTANCES],
+    }
+
+
+def _export_billing() -> dict[str, Any]:
+    """Export Billing budgets (us-east-1) and local billing preferences from sim_meta.
+
+    Note: Moto 5.2.7 does not implement budgets:DescribeSubscribersForNotification, so
+    notification rules are exported without subscriber addresses.
+    """
+    bc = boto_client("budgets", region="us-east-1")
+    budgets_out: list[dict[str, Any]] = []
+    try:
+        raw_budgets = bc.describe_budgets(AccountId=settings.account_id).get("Budgets", [])
+    except ClientError:
+        raw_budgets = []
+
+    for b in raw_budgets[:_MAX_BILLING_BUDGETS]:
+        bname = b.get("BudgetName", "")
+        if not bname:
+            continue
+        lim = b.get("BudgetLimit") or {}
+        entry: dict[str, Any] = {
+            "BudgetName": bname,
+            "BudgetType": b.get("BudgetType", "COST"),
+            "TimeUnit": b.get("TimeUnit", "MONTHLY"),
+            "BudgetLimit": {
+                "Amount": str(lim.get("Amount", "0")),
+                "Unit": str(lim.get("Unit", "USD")),
+            },
+            "subscribersExported": False,
+        }
+        if isinstance(b.get("CostTypes"), dict):
+            entry["CostTypes"] = {
+                k: bool(v) for k, v in b["CostTypes"].items() if k in _ALLOWED_COST_TYPE_KEYS
+            }
+        tp = b.get("TimePeriod")
+        if isinstance(tp, dict):
+            tp_out: dict[str, str] = {}
+            if tp.get("Start") is not None:
+                tp_out["Start"] = _serialize_dates(tp["Start"])
+            if tp.get("End") is not None:
+                tp_out["End"] = _serialize_dates(tp["End"])
+            if tp_out:
+                entry["TimePeriod"] = tp_out
+        notifs_out: list[dict[str, Any]] = []
+        try:
+            raw_notifs = bc.describe_notifications_for_budget(
+                AccountId=settings.account_id,
+                BudgetName=bname,
+            ).get("Notifications", [])
+            for n in raw_notifs[:_MAX_BILLING_NOTIFICATIONS]:
+                notifs_out.append(
+                    {
+                        "NotificationType": n.get("NotificationType", "ACTUAL"),
+                        "ComparisonOperator": n.get("ComparisonOperator", "GREATER_THAN"),
+                        "Threshold": float(n.get("Threshold", 80.0)),
+                        "ThresholdType": n.get("ThresholdType", "PERCENTAGE"),
+                    }
+                )
+        except ClientError:
+            pass
+        entry["Notifications"] = notifs_out
+        budgets_out.append(entry)
+
+    prefs_out: dict[str, Any] | None = None
+    raw_prefs = get_sim_meta(_PREFS_META_KEY)
+    if raw_prefs:
+        try:
+            loaded = json.loads(raw_prefs)
+            if isinstance(loaded, dict):
+                sanitized: dict[str, Any] = {}
+                for k in _PREFS_BOOL_KEYS:
+                    if isinstance(loaded.get(k), bool):
+                        sanitized[k] = loaded[k]
+                email = loaded.get("alertEmail", "")
+                if isinstance(email, str) and _is_valid_billing_email(email):
+                    sanitized["alertEmail"] = email
+                else:
+                    sanitized["alertEmail"] = ""
+                sanitized["localOnly"] = True
+                prefs_out = sanitized
+        except (json.JSONDecodeError, ValueError):
+            prefs_out = None
+
+    return {"budgets": budgets_out, "preferences": prefs_out}
+
+
+def _parse_iso_datetime_utc(raw: str) -> datetime.datetime | None:
+    try:
+        cleaned = raw.strip()
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
 def export_snapshot(name: str = "manual-snapshot", description: str = "", save: bool = True) -> dict[str, Any]:
     regions = [r["code"] for r in SUPPORTED_REGIONS]
     iam_data = _export_iam()
@@ -1150,6 +1688,8 @@ def export_snapshot(name: str = "manual-snapshot", description: str = "", save: 
     lam_data, lam_redacted = _export_lambda(regions)
     cw_logs, cw_alarms = _export_cloudwatch(regions)
     ssm_data, ssm_excluded = _export_ssm_parameters(regions)
+    rds_data = _export_rds(regions)
+    billing_data = _export_billing()
     security_metadata: dict[str, Any] = {
         "excludedServices": [
             "secretsmanager (secret values excluded for security)",
@@ -1160,6 +1700,11 @@ def export_snapshot(name: str = "manual-snapshot", description: str = "", save: 
         "ssmSecureStringsExcluded": ssm_excluded,
         "lambdaEnvKeysRedacted": lam_redacted,
         "lambdaCodeExported": False,
+        "billingSubscribersExported": False,
+        "billingNotes": (
+            "Moto 5.2.7 does not implement budgets:DescribeSubscribersForNotification; "
+            f"restored budget notifications use synthetic subscriber {_SYNTHETIC_SUBSCRIBER_EMAIL}."
+        ),
     }
     payload: dict[str, Any] = {
         "schemaVersion": "1.5",
@@ -1183,6 +1728,8 @@ def export_snapshot(name: str = "manual-snapshot", description: str = "", save: 
         "ssmParameters": ssm_data,
         "route53Zones": _export_route53(),
         "ecrRepositories": _export_ecr(regions),
+        "rds": rds_data,
+        "billing": billing_data,
         "securityMetadata": security_metadata,
     }
     snap_id = f"snap-{uuid.uuid4().hex[:10]}"
@@ -1725,6 +2272,234 @@ def import_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
                 repositoryName=repo["RepositoryName"],
                 policyText=json.dumps(pol) if isinstance(pol, dict) else str(pol),
             )
+
+    # --- Optional RDS restore ---
+    rds_data = payload.get("rds") or {}
+    restored_pg_names: set[tuple[str, str]] = set()
+    for pg in rds_data.get("parameterGroups") or []:
+        pg_name = pg["DBParameterGroupName"]
+        if _is_default_pg_name(pg_name):
+            continue
+        reg = pg.get("Region", "us-east-1")
+        rds = boto_client("rds", region=reg)
+        try:
+            rds.create_db_parameter_group(
+                DBParameterGroupName=pg_name,
+                DBParameterGroupFamily=pg["DBParameterGroupFamily"],
+                Description=pg.get("Description", ""),
+            )
+            restored_pg_names.add((reg, pg_name))
+        except ClientError:
+            pass
+        custom_params = [
+            {
+                "ParameterName": p["ParameterName"],
+                "ParameterValue": str(p.get("ParameterValue", "")),
+                "ApplyMethod": p.get("ApplyMethod", "pending-reboot"),
+            }
+            for p in (pg.get("Parameters") or [])
+            if p.get("ParameterName") and p.get("ParameterValue") is not None
+        ]
+        if custom_params:
+            try:
+                rds.modify_db_parameter_group(
+                    DBParameterGroupName=pg_name,
+                    Parameters=custom_params,
+                )
+            except ClientError:
+                pass
+
+    def _resolve_subnet_id(reg: str, sref: dict[str, Any]) -> str | None:
+        v_ctx = (
+            vpc_ctx_by_key.get((reg, sref.get("VpcCidr", ""), sref.get("VpcName", "")))
+            or vpc_ctx_by_cidr.get((reg, sref.get("VpcCidr", "")))
+        )
+        if v_ctx:
+            sid = v_ctx["subnet_by_cidr"].get(sref.get("CidrBlock", "")) or v_ctx["subnet_by_name"].get(
+                sref.get("Name", "")
+            )
+            if sid:
+                return sid
+        for (creg, _cidr, _name), ctx in vpc_ctx_by_key.items():
+            if creg != reg:
+                continue
+            sid = ctx["subnet_by_cidr"].get(sref.get("CidrBlock", "")) or ctx["subnet_by_name"].get(
+                sref.get("Name", "")
+            )
+            if sid:
+                return sid
+        return None
+
+    def _resolve_sg_id(reg: str, gref: dict[str, Any]) -> str | None:
+        gname = gref.get("GroupName", "")
+        if not gname:
+            return None
+        v_ctx = (
+            vpc_ctx_by_key.get((reg, gref.get("VpcCidr", ""), gref.get("VpcName", "")))
+            or vpc_ctx_by_cidr.get((reg, gref.get("VpcCidr", "")))
+        )
+        if v_ctx and gname in v_ctx["sg_by_name"]:
+            return v_ctx["sg_by_name"][gname]
+        for (creg, _cidr, _name), ctx in vpc_ctx_by_key.items():
+            if creg == reg and gname in ctx["sg_by_name"]:
+                return ctx["sg_by_name"][gname]
+        return None
+
+    restored_subgrp_names: set[tuple[str, str]] = set()
+    for sg in rds_data.get("subnetGroups") or []:
+        sg_name = sg["DBSubnetGroupName"]
+        if sg_name == "default":
+            continue
+        reg = sg.get("Region", "us-east-1")
+        resolved_sids: list[str] = []
+        for sref in sg.get("Subnets") or []:
+            sid = _resolve_subnet_id(reg, sref)
+            if sid and sid not in resolved_sids:
+                resolved_sids.append(sid)
+        if not resolved_sids:
+            continue
+        rds = boto_client("rds", region=reg)
+        try:
+            rds.create_db_subnet_group(
+                DBSubnetGroupName=sg_name,
+                DBSubnetGroupDescription=sg.get("DBSubnetGroupDescription", "") or sg_name,
+                SubnetIds=resolved_sids,
+            )
+            restored_subgrp_names.add((reg, sg_name))
+        except ClientError:
+            pass
+
+    for inst in rds_data.get("instances") or []:
+        reg = inst.get("Region", "us-east-1")
+        rds = boto_client("rds", region=reg)
+        # Never persist or log real passwords; Moto does not expose master passwords.
+        placeholder_pw = f"SimSnap-{uuid.uuid4().hex[:12]}!"
+        db_kw: dict[str, Any] = {
+            "DBInstanceIdentifier": inst["DBInstanceIdentifier"],
+            "DBInstanceClass": inst["DBInstanceClass"],
+            "Engine": inst["Engine"],
+            "MasterUsername": inst.get("MasterUsername") or "admin",
+            "MasterUserPassword": placeholder_pw,
+            "AllocatedStorage": int(inst.get("AllocatedStorage", 20)),
+        }
+        if inst.get("EngineVersion"):
+            db_kw["EngineVersion"] = inst["EngineVersion"]
+        if inst.get("DBName"):
+            db_kw["DBName"] = inst["DBName"]
+        if inst.get("StorageType"):
+            db_kw["StorageType"] = inst["StorageType"]
+        if inst.get("Port") is not None:
+            db_kw["Port"] = int(inst["Port"])
+        if inst.get("PubliclyAccessible") is not None:
+            db_kw["PubliclyAccessible"] = bool(inst["PubliclyAccessible"])
+        if inst.get("StorageEncrypted") is not None:
+            db_kw["StorageEncrypted"] = bool(inst["StorageEncrypted"])
+        if inst.get("MultiAZ") is not None:
+            db_kw["MultiAZ"] = bool(inst["MultiAZ"])
+        if inst.get("BackupRetentionPeriod") is not None:
+            db_kw["BackupRetentionPeriod"] = int(inst["BackupRetentionPeriod"])
+        if inst.get("AutoMinorVersionUpgrade") is not None:
+            db_kw["AutoMinorVersionUpgrade"] = bool(inst["AutoMinorVersionUpgrade"])
+        if inst.get("DeletionProtection") is not None:
+            db_kw["DeletionProtection"] = bool(inst["DeletionProtection"])
+        if inst.get("CopyTagsToSnapshot") is not None:
+            db_kw["CopyTagsToSnapshot"] = bool(inst["CopyTagsToSnapshot"])
+        if inst.get("IAMDatabaseAuthenticationEnabled") is not None:
+            db_kw["EnableIAMDatabaseAuthentication"] = bool(inst["IAMDatabaseAuthenticationEnabled"])
+        if inst.get("LicenseModel"):
+            db_kw["LicenseModel"] = inst["LicenseModel"]
+        if inst.get("PreferredBackupWindow"):
+            db_kw["PreferredBackupWindow"] = inst["PreferredBackupWindow"]
+        if inst.get("PreferredMaintenanceWindow"):
+            db_kw["PreferredMaintenanceWindow"] = inst["PreferredMaintenanceWindow"]
+        subgrp_name = inst.get("DBSubnetGroupName")
+        if subgrp_name and (reg, subgrp_name) in restored_subgrp_names:
+            db_kw["DBSubnetGroupName"] = subgrp_name
+        pg_names = [
+            pn
+            for pn in (inst.get("DBParameterGroupNames") or [])
+            if not _is_default_pg_name(pn) and (reg, pn) in restored_pg_names
+        ]
+        if pg_names:
+            db_kw["DBParameterGroupName"] = pg_names[0]
+        sg_ids: list[str] = []
+        for gref in inst.get("VpcSecurityGroups") or []:
+            gid = _resolve_sg_id(reg, gref)
+            if gid and gid not in sg_ids:
+                sg_ids.append(gid)
+        if sg_ids:
+            db_kw["VpcSecurityGroupIds"] = sg_ids
+        if inst.get("Tags"):
+            db_kw["Tags"] = [{"Key": t["Key"], "Value": t["Value"]} for t in inst["Tags"]]
+        try:
+            rds.create_db_instance(**db_kw)
+        except ClientError:
+            pass
+
+    # --- Optional Billing restore ---
+    billing_data = payload.get("billing") or {}
+    if billing_data.get("budgets"):
+        bc = boto_client("budgets", region="us-east-1")
+        for b in billing_data["budgets"]:
+            lim = b["BudgetLimit"]
+            budget_spec: dict[str, Any] = {
+                "BudgetName": b["BudgetName"],
+                "BudgetType": b.get("BudgetType", "COST"),
+                "TimeUnit": b.get("TimeUnit", "MONTHLY"),
+                "BudgetLimit": {"Amount": str(lim["Amount"]), "Unit": str(lim["Unit"])},
+            }
+            if isinstance(b.get("CostTypes"), dict):
+                budget_spec["CostTypes"] = {k: bool(v) for k, v in b["CostTypes"].items()}
+            tp = b.get("TimePeriod")
+            if isinstance(tp, dict):
+                tp_spec: dict[str, datetime.datetime] = {}
+                if tp.get("Start"):
+                    dt_s = _parse_iso_datetime_utc(tp["Start"])
+                    if dt_s:
+                        tp_spec["Start"] = dt_s
+                if tp.get("End"):
+                    dt_e = _parse_iso_datetime_utc(tp["End"])
+                    if dt_e:
+                        tp_spec["End"] = dt_e
+                if "Start" in tp_spec and "End" in tp_spec:
+                    budget_spec["TimePeriod"] = tp_spec
+
+            notifs_with_subs: list[dict[str, Any]] = []
+            for n in b.get("Notifications") or []:
+                # Moto lacks describe_subscribers_for_notification and botocore requires >=1 subscriber.
+                notifs_with_subs.append(
+                    {
+                        "Notification": {
+                            "NotificationType": n["NotificationType"],
+                            "ComparisonOperator": n["ComparisonOperator"],
+                            "Threshold": float(n["Threshold"]),
+                            "ThresholdType": n["ThresholdType"],
+                        },
+                        "Subscribers": [
+                            {"SubscriptionType": "EMAIL", "Address": _SYNTHETIC_SUBSCRIBER_EMAIL}
+                        ],
+                    }
+                )
+            create_kw: dict[str, Any] = {
+                "AccountId": settings.account_id,
+                "Budget": budget_spec,
+            }
+            if notifs_with_subs:
+                create_kw["NotificationsWithSubscribers"] = notifs_with_subs
+            try:
+                bc.create_budget(**create_kw)
+            except ClientError:
+                pass
+
+    prefs = billing_data.get("preferences")
+    if isinstance(prefs, dict):
+        sanitized_prefs: dict[str, Any] = {
+            k: bool(prefs[k]) for k in _PREFS_BOOL_KEYS if k in prefs
+        }
+        if "alertEmail" in prefs:
+            sanitized_prefs["alertEmail"] = prefs["alertEmail"]
+        sanitized_prefs["localOnly"] = True
+        set_sim_meta(_PREFS_META_KEY, json.dumps(sanitized_prefs))
 
     return {
         "imported": True,

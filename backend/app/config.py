@@ -55,6 +55,38 @@ INSTANCE_TYPES = [
 ]
 
 
+DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:8080",
+    "http://localhost:8080",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+)
+
+
+def _parse_allowed_origins(raw: str | None = None) -> tuple[str, ...]:
+    """Parse SIM_ALLOWED_ORIGINS CSV, trimming whitespace, skipping blanks, and rejecting wildcards."""
+    val = os.getenv("SIM_ALLOWED_ORIGINS", "") if raw is None else raw
+    if not val or not val.strip():
+        return DEFAULT_ALLOWED_ORIGINS
+    origins: list[str] = []
+    for part in val.split(","):
+        origin = part.strip()
+        if not origin:
+            continue
+        if "*" in origin:
+            raise ValueError(
+                f"Wildcard origin {origin!r} is not allowed in SIM_ALLOWED_ORIGINS; "
+                "CORS and CloudShell WebSocket origins must be explicit."
+            )
+        if origin not in origins:
+            origins.append(origin)
+    if not origins:
+        return DEFAULT_ALLOWED_ORIGINS
+    return tuple(origins)
+
+
 @dataclass
 class Settings:
     host: str = os.getenv("SIM_HOST", "127.0.0.1")
@@ -70,6 +102,7 @@ class Settings:
     public_endpoint_url: str = os.getenv("SIM_PUBLIC_ENDPOINT_URL", "http://127.0.0.1:8000")
     cloudshell_docker_container: str = os.getenv("CLOUDSHELL_CONTAINER", "")
     seed_baseline_on_start: bool = os.getenv("SIM_SEED_BASELINE", "true").lower() in ("1", "true", "yes")
+    allowed_origins: tuple[str, ...] = field(default_factory=_parse_allowed_origins)
 
     @property
     def root_arn(self) -> str:

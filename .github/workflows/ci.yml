@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Tests (Python 3.13)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+      MOTO_IAM_LOAD_MANAGED_POLICIES: "true"
+      SIM_SEED_BASELINE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
+      - name: Run core & wave test suites
+        run: |
+          python -m pytest -v \
+            tests/test_iam_engine.py \
+            tests/test_cloudtrail_and_snapshots.py \
+            tests/test_scenarios.py \
+            tests/test_scenarios_e2e_and_parity.py \
+            tests/test_wave14_rds_deep.py \
+            tests/test_wave15_sqs_sns_deep.py \
+            tests/test_wave16_dynamodb_deep.py \
+            tests/test_wave17_billing_deep.py \
+            tests/test_wave18_labs_challenges.py \
+            tests/test_v11_snapshots_and_origins.py
+
+  frontend:
+    name: Frontend Typecheck & Build (Node 22)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and build
+        run: npx tsc --noEmit && npm run build

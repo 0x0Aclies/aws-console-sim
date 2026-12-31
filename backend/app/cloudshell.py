@@ -28,14 +28,15 @@ from .iam_collector import is_session_expired
 from .moto_client import boto_client
 
 _SAFE_REGION_SET = {r["code"] for r in SUPPORTED_REGIONS}
-_ALLOWED_ORIGINS = {
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-    "http://127.0.0.1:8080",
-    "http://localhost:8080",
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
-}
+
+
+def _is_origin_allowed(origin: str | None) -> bool:
+    """Validate WebSocket Origin dynamically against settings.allowed_origins (fail-closed)."""
+    if not origin or "*" in origin:
+        return False
+    return origin in settings.allowed_origins
+
+
 _SAFE_ARN_RE = re.compile(
     r"arn:aws:(iam|sts)::[0-9]{12}:(root|user/[A-Za-z0-9_+=,.@\-/]+|role/[A-Za-z0-9_+=,.@\-/]+|assumed-role/[A-Za-z0-9_+=,.@\-/]+)\Z"
 )
@@ -134,7 +135,7 @@ def _set_winsize(fd: int, rows: int, cols: int) -> None:
 async def handle_cloudshell_ws(websocket: WebSocket) -> None:
     # Validate Origin strictly BEFORE accepting the WebSocket upgrade
     origin = websocket.headers.get("origin")
-    if not origin or origin not in _ALLOWED_ORIGINS:
+    if not _is_origin_allowed(origin):
         await websocket.close(code=1008)
         return
 

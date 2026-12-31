@@ -15,7 +15,7 @@ import { Mode } from '@cloudscape-design/global-styles';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { REGIONS, SERVICE_CATALOG } from '../constants/services';
-import { formatAccountId, useConsole } from '../state/ConsoleContext';
+import { formatAccountId, type SplitPanelTab, useConsole } from '../state/ConsoleContext';
 import LabChecklistPanel from './LabChecklistPanel';
 import PolicyTracePanel from './PolicyTracePanel';
 import ServiceIcon, { AWS_BRAND_MARK_DATA_URI, ServicesGridIcon } from './ServiceIcon';
@@ -1181,8 +1181,12 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
         header: 'Environment Reset',
         content: 'Moto state and SQLite audit tables reset cleanly to the baseline seed.',
       });
-    } catch (e: any) {
-      addFlash({ type: 'error', header: 'Reset failed', content: e.message });
+    } catch (e: unknown) {
+      addFlash({
+        type: 'error',
+        header: 'Reset failed',
+        content: e instanceof Error && e.message ? e.message : 'Failed to reset environment.',
+      });
     }
   };
 
@@ -1601,40 +1605,48 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                 resizeHandleAriaLabel: 'Resize split panel',
               }}
             >
-              <Tabs
-                activeTabId={splitPanelTab}
-                onChange={({ detail }) => setSplitPanelTab(detail.activeTabId as any)}
-                tabs={[
-                  {
-                    id: 'cloudshell',
-                    label: 'CloudShell',
-                    content:
-                      splitPanelOpen && splitPanelTab === 'cloudshell' ? (
-                        <Suspense
-                          fallback={
-                            <Box padding="l" textAlign="center">
-                              <Spinner /> Loading CloudShell...
-                            </Box>
-                          }
-                        >
-                          <CloudShellPanel />
-                        </Suspense>
-                      ) : null,
-                  },
-                  {
-                    id: 'trace',
-                    label: 'IAM Decision Trace',
-                    content: <PolicyTracePanel />,
-                  },
-                  {
-                    id: 'lab',
-                    label: activeScenario.scenario
-                      ? `Lab: ${activeScenario.scenario.title}`
-                      : 'Active Lab Checklist',
-                    content: <LabChecklistPanel />,
-                  },
-                ]}
-              />
+              <div className="sim-workbench-panel-body">
+                <Tabs
+                  fitHeight
+                  activeTabId={splitPanelTab}
+                  onChange={({ detail }) => {
+                    const tabId = detail.activeTabId;
+                    if (tabId === 'cloudshell' || tabId === 'trace' || tabId === 'lab') {
+                      setSplitPanelTab(tabId satisfies SplitPanelTab);
+                    }
+                  }}
+                  tabs={[
+                    {
+                      id: 'cloudshell',
+                      label: 'CloudShell',
+                      content:
+                        splitPanelOpen && splitPanelTab === 'cloudshell' ? (
+                          <Suspense
+                            fallback={
+                              <Box padding="l" textAlign="center">
+                                <Spinner /> Loading CloudShell...
+                              </Box>
+                            }
+                          >
+                            <CloudShellPanel />
+                          </Suspense>
+                        ) : null,
+                    },
+                    {
+                      id: 'trace',
+                      label: 'IAM Decision Trace',
+                      content: <PolicyTracePanel />,
+                    },
+                    {
+                      id: 'lab',
+                      label: activeScenario.scenario
+                        ? `Lab: ${activeScenario.scenario.title}`
+                        : 'Active Lab Checklist',
+                      content: <LabChecklistPanel />,
+                    },
+                  ]}
+                />
+              </div>
             </SplitPanel>
           }
           content={children}
@@ -1703,13 +1715,14 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                     }
                     await navigator.clipboard.writeText(cliSnippet);
                     addFlash({ type: 'info', content: 'Copied CLI environment variables.' });
-                  } catch (e: any) {
+                  } catch (e: unknown) {
                     addFlash({
                       type: 'error',
                       header: 'Copy failed',
                       content:
-                        e?.message ||
-                        'Could not copy snippet to clipboard. Please copy it manually.',
+                        e instanceof Error && e.message
+                          ? e.message
+                          : 'Could not copy snippet to clipboard. Please copy it manually.',
                     });
                   }
                 }}

@@ -17,3 +17,4 @@ frontend/dist/
 *.log
 e2e-screenshots/
 ui-refs/
+showcase-v1/

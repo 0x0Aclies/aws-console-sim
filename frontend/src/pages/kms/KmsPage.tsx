@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
@@ -20,10 +20,12 @@ import AccessDeniedAlert from '../../components/AccessDeniedAlert';
 import JsonPolicyEditor from '../../components/JsonPolicyEditor';
 import ServiceIcon from '../../components/ServiceIcon';
 import { useConsole } from '../../state/ConsoleContext';
+import { getErrorMessage } from '../iam/iamUtils';
 
 export default function KmsPage() {
   const navigate = useNavigate();
-  const { region, addFlash, refreshNonce } = useConsole();
+  const { region, activePrincipal, addFlash, refreshNonce } = useConsole();
+  const reqRef = useRef(0);
   const [keys, setKeys] = useState<KmsKeyItem[]>([]);
   const [selected, setSelected] = useState<KmsKeyItem[]>([]);
   const [filter, setFilter] = useState('');
@@ -35,30 +37,47 @@ export default function KmsPage() {
   const [ciphertext, setCiphertext] = useState('');
   const [decrypted, setDecrypted] = useState('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    const reqId = ++reqRef.current;
+    setDenied(null);
     try {
       const res = await api.get<{ keys: KmsKeyItem[] }>('/api/services/kms/keys');
+      if (reqId !== reqRef.current) return;
       setKeys(res.keys);
       setSelected((prev) =>
         prev
           .map((item) => res.keys.find((k) => k.keyId === item.keyId))
           .filter((k): k is KmsKeyItem => Boolean(k))
       );
-    } catch (e: any) {
+    } catch (e: unknown) {
+      if (reqId !== reqRef.current) return;
       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
+      else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to load KMS keys.') });
     }
-  };
+  }, [addFlash]);
+
+  useEffect(() => {
+    setDenied(null);
+    setSelected([]);
+    setKeys([]);
+    setPolicyJson('');
+    setCiphertext('');
+    setDecrypted('');
+  }, [region, activePrincipal.arn]);
 
   useEffect(() => {
     load();
-  }, [region, refreshNonce]);
+  }, [region, activePrincipal.arn, refreshNonce, load]);
 
   const activeKey = selected[0] || null;
 
   useEffect(() => {
     if (activeKey) {
       setPolicyJson(JSON.stringify(activeKey.policy || {}, null, 2));
+      setCiphertext('');
+      setDecrypted('');
+    } else {
+      setPolicyJson('');
       setCiphertext('');
       setDecrypted('');
     }
@@ -70,9 +89,9 @@ export default function KmsPage() {
       await api.post(`/api/services/kms/keys/${k.keyId}/toggle`);
       addFlash({ type: 'success', content: `${k.enabled ? 'Disabled' : 'Enabled'} key ${k.keyId}.` });
       load();
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
+      else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to update key state.') });
     }
   };
 
@@ -248,9 +267,9 @@ export default function KmsPage() {
                             });
                             addFlash({ type: 'success', content: 'Updated KMS key policy.' });
                             load();
-                          } catch (e: any) {
+                          } catch (e: unknown) {
                             if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                            else addFlash({ type: 'error', content: e.message });
+                            else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to update KMS key policy.') });
                           }
                         }}
                       >
@@ -278,9 +297,9 @@ export default function KmsPage() {
                             );
                             setCiphertext(r.ciphertextBlob);
                             setDecrypted('');
-                          } catch (e: any) {
+                          } catch (e: unknown) {
                             if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                            else addFlash({ type: 'error', content: e.message });
+                            else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to encrypt plaintext.') });
                           }
                         }}
                       >
@@ -299,9 +318,9 @@ export default function KmsPage() {
                               { ciphertextBlob: ciphertext }
                             );
                             setDecrypted(r.plaintext);
-                          } catch (e: any) {
+                          } catch (e: unknown) {
                             if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                            else addFlash({ type: 'error', content: e.message });
+                            else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to decrypt ciphertext.') });
                           }
                         }}
                       >

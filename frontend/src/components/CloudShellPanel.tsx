@@ -110,13 +110,23 @@ export default function CloudShellPanel() {
 
     const onResize = () => {
       if (disposed) return;
-      if (safeFit()) {
-        sendResize(ws);
-      }
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (disposed) return;
+        const prevRows = term.rows;
+        const prevCols = term.cols;
+        if (safeFit() && (term.rows !== prevRows || term.cols !== prevCols || prevRows === 0)) {
+          sendResize(ws);
+        }
+      });
     };
     window.addEventListener('resize', onResize);
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(el);
+    if (el.parentElement) {
+      resizeObserver.observe(el.parentElement);
+    }
 
     return () => {
       disposed = true;
@@ -150,8 +160,8 @@ export default function CloudShellPanel() {
   }, [region, activePrincipal.arn, reconnectKey]);
 
   return (
-    <SpaceBetween size="xs">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="sim-cloudshell-root">
+      <div className="sim-cloudshell-toolbar">
         <SpaceBetween direction="horizontal" size="s">
           <StatusIndicator
             type={connState === 'connected' ? 'success' : connState === 'connecting' ? 'loading' : 'warning'}
@@ -173,6 +183,6 @@ export default function CloudShellPanel() {
       <div className="sim-xterm-frame">
         <div ref={termContainerRef} className="sim-xterm-container" data-testid="cloudshell-terminal" />
       </div>
-    </SpaceBetween>
+    </div>
   );
 }

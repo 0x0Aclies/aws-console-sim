@@ -1917,8 +1917,118 @@ body.awsui-dark-mode .sim-iam-resource-num:hover {
   word-break: break-word;
 }
 
-.sim-xterm-frame {
+/* Flexible Simulator Workbench SplitPanel + CloudShell sizing */
+.sim-app-layout-wrap [class*="awsui_drawer_"]:not([class*="awsui_drawer-closed_"]) > [class*="awsui_drawer-content-bottom_"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sim-app-layout-wrap [class*="awsui_drawer-content-bottom_"] > [class*="awsui_pane-header-wrapper-bottom_"] {
+  flex-shrink: 0;
+}
+
+.sim-app-layout-wrap [class*="awsui_drawer-content-bottom_"] > [class*="awsui_content-bottom_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-block-start: 10px;
+  padding-bottom: 10px;
+  overflow: hidden;
+}
+
+.sim-app-layout-wrap [class*="awsui_content-bottom_"] > [class*="awsui_content-bottom-max-width_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   width: 100%;
+}
+
+.sim-app-layout-wrap [class*="awsui_content-side_"] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sim-app-layout-wrap [class*="awsui_content-side_"] > [class*="awsui_pane-header-wrapper-side_"] {
+  flex-shrink: 0;
+}
+
+.sim-app-layout-wrap [class*="awsui_content-side_"] > [class*="awsui_pane-content-wrapper-side_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-block-start: 10px;
+  margin-block-end: 10px;
+  overflow: hidden;
+}
+
+.sim-workbench-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sim-workbench-panel-body > [class*="awsui_tabs_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sim-workbench-panel-body [class*="awsui_tabs-header_"] {
+  flex-shrink: 0;
+}
+
+.sim-workbench-panel-body [class*="awsui_tabs-content-wrapper_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.sim-workbench-panel-body [class*="awsui_tabs-content-active_"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: 10px 4px;
+}
+
+.sim-cloudshell-root {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 200px;
+  min-width: 0;
+}
+
+.sim-cloudshell-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.sim-xterm-frame {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 200px;
   background: #0f0f0f;
   border: 1px solid var(--sim-border-color);
   border-radius: 4px;
@@ -1928,7 +2038,9 @@ body.awsui-dark-mode .sim-iam-resource-num:hover {
 }
 
 .sim-xterm-container {
-  height: 226px;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
   width: 100%;
   background: #0f0f0f;
   border: 0;

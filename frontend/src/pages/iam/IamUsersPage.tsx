@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -18,11 +18,15 @@ import type { AccessDeniedDetail, IamPolicy, IamUser } from '../../api/types';
 import AccessDeniedAlert from '../../components/AccessDeniedAlert';
 import JsonPolicyEditor from '../../components/JsonPolicyEditor';
 import { useConsole } from '../../state/ConsoleContext';
+import { getErrorMessage } from './iamUtils';
 
 export default function IamUsersPage() {
   const { username } = useParams();
   const navigate = useNavigate();
-  const { addFlash, refreshNonce, bumpRefresh } = useConsole();
+  const { activePrincipal, addFlash, refreshNonce, bumpRefresh } = useConsole();
+
+  const reqRef = useRef(0);
+  const detailReqRef = useRef(0);
 
   const [users, setUsers] = useState<IamUser[]>([]);
   const [selectedUsers, setSelectedUsers] = useState<IamUser[]>([]);
@@ -47,7 +51,8 @@ export default function IamUsersPage() {
   );
   const [newKeyResult, setNewKeyResult] = useState<{ accessKeyId: string; secretAccessKey: string } | null>(null);
 
-  const loadList = async () => {
+  const loadList = useCallback(async () => {
+    const reqId = ++reqRef.current;
     setLoading(true);
     setDenied(null);
     try {
@@ -55,47 +60,72 @@ export default function IamUsersPage() {
         api.get<{ users: IamUser[] }>('/api/services/iam/users'),
         api.get<{ policies: IamPolicy[] }>('/api/services/iam/policies?scope=All'),
       ]);
+      if (reqId !== reqRef.current) return;
       setUsers(uRes.users);
       setPolicies(pRes.policies);
-    } catch (e: any) {
+    } catch (e: unknown) {
+      if (reqId !== reqRef.current) return;
       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
+      else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to load IAM users.') });
     } finally {
-      setLoading(false);
+      if (reqId === reqRef.current) setLoading(false);
     }
-  };
+  }, [addFlash]);
 
-  const loadDetail = async (uname: string) => {
-    setLoading(true);
-    setDenied(null);
-    try {
-      const d = await api.get<IamUser>(`/api/services/iam/users/${encodeURIComponent(uname)}`);
-      setDetail(d);
-      setBoundaryArn(d.permissionsBoundary || '');
-      if (d.inlinePolicies && d.inlinePolicies.length > 0) {
-        setInlineName(d.inlinePolicies[0].policyName);
-        setInlineJson(JSON.stringify(d.inlinePolicies[0].document, null, 2));
+  const loadDetail = useCallback(
+    async (uname: string) => {
+      const reqId = ++detailReqRef.current;
+      setLoading(true);
+      setDenied(null);
+      try {
+        const d = await api.get<IamUser>(`/api/services/iam/users/${encodeURIComponent(uname)}`);
+        if (reqId !== detailReqRef.current) return;
+        setDetail(d);
+        setBoundaryArn(d.permissionsBoundary || '');
+        if (d.inlinePolicies && d.inlinePolicies.length > 0) {
+          setInlineName(d.inlinePolicies[0].policyName);
+          setInlineJson(JSON.stringify(d.inlinePolicies[0].document, null, 2));
+        }
+      } catch (e: unknown) {
+        if (reqId !== detailReqRef.current) return;
+        if (e instanceof ApiError && e.denied) setDenied(e.denied);
+        else addFlash({ type: 'error', content: getErrorMessage(e, `Failed to load user ${uname}.`) });
+      } finally {
+        if (reqId === detailReqRef.current) setLoading(false);
       }
-    } catch (e: any) {
-      if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [addFlash]
+  );
+
+  useEffect(() => {
+    setDenied(null);
+    setSelectedUsers([]);
+    setDetail(null);
+    setNewKeyResult(null);
+    setAttachArn('');
+    setBoundaryArn('');
+    setUsers([]);
+    setPolicies([]);
+  }, [activePrincipal.arn]);
 
   useEffect(() => {
     loadList();
-  }, [refreshNonce]);
+  }, [refreshNonce, activePrincipal.arn, loadList]);
 
   useEffect(() => {
     setNewKeyResult(null);
+    setAttachArn('');
+    setBoundaryArn('');
   }, [username]);
 
   useEffect(() => {
-    if (username) loadDetail(username);
-    else setDetail(null);
-  }, [username, refreshNonce]);
+    if (username) {
+      loadDetail(username);
+    } else {
+      detailReqRef.current += 1;
+      setDetail(null);
+    }
+  }, [username, refreshNonce, activePrincipal.arn, loadDetail]);
 
   const handleDelete = async (uname: string) => {
     try {
@@ -103,9 +133,9 @@ export default function IamUsersPage() {
       addFlash({ type: 'success', content: `Deleted user ${uname}.` });
       navigate('/iam/users');
       bumpRefresh();
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-      else addFlash({ type: 'error', content: e.message });
+      else addFlash({ type: 'error', content: getErrorMessage(e, `Failed to delete user ${uname}.`) });
     }
   };
 
@@ -177,9 +207,9 @@ export default function IamUsersPage() {
                                 });
                                 addFlash({ type: 'success', content: 'Policy attached.' });
                                 loadDetail(detail.userName);
-                              } catch (e: any) {
+                              } catch (e: unknown) {
                                 if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                                else addFlash({ type: 'error', content: e.message });
+                                else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to attach policy.') });
                               }
                             }}
                           >
@@ -205,9 +235,9 @@ export default function IamUsersPage() {
                                       });
                                       addFlash({ type: 'success', content: `Detached ${p.PolicyName}.` });
                                       loadDetail(detail.userName);
-                                    } catch (e: any) {
+                                    } catch (e: unknown) {
                                       if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                                      else addFlash({ type: 'error', content: e.message });
+                                      else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to detach policy.') });
                                     }
                                   }}
                                 >
@@ -254,9 +284,9 @@ export default function IamUsersPage() {
                               });
                               addFlash({ type: 'success', content: `Saved inline policy ${inlineName}.` });
                               loadDetail(detail.userName);
-                            } catch (e: any) {
+                            } catch (e: unknown) {
                               if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                              else addFlash({ type: 'error', content: e.message });
+                              else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to save inline policy.') });
                             }
                           }}
                         >
@@ -288,9 +318,9 @@ export default function IamUsersPage() {
                               });
                               addFlash({ type: 'success', content: 'Updated permissions boundary.' });
                               loadDetail(detail.userName);
-                            } catch (e: any) {
+                            } catch (e: unknown) {
                               if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                              else addFlash({ type: 'error', content: e.message });
+                              else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to update permissions boundary.') });
                             }
                           }}
                         >
@@ -319,9 +349,9 @@ export default function IamUsersPage() {
                                 );
                                 setNewKeyResult(k);
                                 loadDetail(detail.userName);
-                              } catch (e: any) {
+                              } catch (e: unknown) {
                                 if (e instanceof ApiError && e.denied) setDenied(e.denied);
-                                else addFlash({ type: 'error', content: e.message });
+                                else addFlash({ type: 'error', content: getErrorMessage(e, 'Failed to create access key.') });
                               }
                             }}
                           >
